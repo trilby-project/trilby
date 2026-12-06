@@ -243,6 +243,53 @@ def _run_in_process(
     return 0
 
 
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escape a filesystem path for FFmpeg's libass filter argument."""
+    s = str(path)
+    s = s.replace("\\", r"\\")
+    s = s.replace(":", r"\:")
+    s = s.replace("'", r"\'")
+    return s
+
+
+def burn_ass_to_video(video_path: Path, ass_path: Path, output_video: Path) -> int:
+    """Burn an .ass subtitle file permanently into a new MP4 video via FFmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("ERROR: 'ffmpeg' no está instalado.", file=sys.stderr)
+        return 1
+
+    output_video.parent.mkdir(parents=True, exist_ok=True)
+    escaped_ass = _escape_ffmpeg_filter_path(ass_path)
+    print(f"==> Quemando subtítulos .ass en: {output_video} ...")
+    res = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-v",
+            "warning",
+            "-stats",
+            "-i",
+            str(video_path),
+            "-vf",
+            f"ass='{escaped_ass}'",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "18",
+            "-preset",
+            "veryfast",
+            "-c:a",
+            "copy",
+            str(output_video),
+        ],
+        check=False,
+    )
+    if res.returncode == 0:
+        print(f"Video con subtítulos guardado en: {output_video}")
+    return res.returncode
+
+
 def run_transcribe(
     input_file: str,
     lang: str = "es",
@@ -253,11 +300,19 @@ def run_transcribe(
     json_path: str | None = None,
     ass_path: str | None = None,
     max_words: int = 5,
+    burn: str | None = None,
 ) -> int:
-    """Transcribe audio/video (or convert an existing Trilby .json) to SRT/JSON/ASS."""
+    """Transcribe audio/video (or convert an existing Trilby .json) to SRT/JSON/ASS, optionally burning .ass."""
     src = Path(input_file).expanduser().resolve()
     if not src.is_file():
         print(f"ERROR: No existe el archivo '{input_file}'", file=sys.stderr)
+        return 1
+
+    if burn is not None and src.suffix.lower() == ".json":
+        print(
+            "ERROR: '--burn' requiere un archivo de video como entrada, no un .json.",
+            file=sys.stderr,
+        )
         return 1
 
     srt_out = Path(srt_path).expanduser().resolve() if srt_path else None
@@ -269,6 +324,16 @@ def run_transcribe(
         ass_out = src.with_suffix(".ass")
         if src.suffix.lower() != ".json":
             json_out = src.with_suffix(".json")
+    elif burn is not None and ass_out is None:
+        # --burn always needs an .ass file alongside the video
+        ass_out = src.with_suffix(".ass")
+
+    burn_out: Path | None = None
+    if burn is not None:
+        if burn == "__AUTO__":
+            burn_out = src.with_name(f"{src.stem}_subs.mp4")
+        else:
+            burn_out = Path(burn).expanduser().resolve()
 
     # Fast path: reuse an existing word-timestamped JSON without re-running Whisper
     if src.suffix.lower() == ".json":
@@ -282,9 +347,12 @@ def run_transcribe(
     # 1. If faster_whisper is available in the current interpreter, run directly.
     try:
         __import__("faster_whisper")
-        return _run_in_process(
+        rc = _run_in_process(
             src, lang, model, compute_type, device, srt_out, json_out, ass_out, max_words
         )
+        if rc == 0 and burn_out is not None and ass_out is not None:
+            return burn_ass_to_video(src, ass_out, burn_out)
+        return rc
     except ImportError:
         pass
 
@@ -321,6 +389,8 @@ def run_transcribe(
         env["PYTHONPATH"] = f"{pkg_root}:{existing_pp}" if existing_pp else pkg_root
 
         res = subprocess.run(cmd, env=env, check=False)
+        if res.returncode == 0 and burn_out is not None and ass_out is not None:
+            return burn_ass_to_video(src, ass_out, burn_out)
         return res.returncode
 
     print(

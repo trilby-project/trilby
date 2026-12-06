@@ -138,6 +138,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Máximo de palabras por bloque en .ass (por defecto: 5)",
     )
     tr_parser.add_argument(
+        "--burn",
+        nargs="?",
+        const="__AUTO__",
+        default=None,
+        metavar="VIDEO_SALIDA",
+        help="Quema los subtítulos .ass en un nuevo MP4 en un solo paso (por defecto: <video>_subs.mp4)",
+    )
+    tr_parser.add_argument(
         "--install-env",
         action="store_true",
         help="Instala el entorno aislado de faster-whisper (uv + Python 3.12 + av<17)",
@@ -174,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             json_path=args.json_out,
             ass_path=args.ass,
             max_words=args.max_words,
+            burn=args.burn,
         )
 
     return 0

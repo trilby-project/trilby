@@ -37,6 +37,12 @@ Transcribir un audio o video (genera automáticamente `.json` y `.ass` en la mis
 trilby transcribe "/home/user/Vídeos/video.mp4"
 ```
 
+Transcribir y **devolver directamente un nuevo MP4 con los subtítulos `.ass` quemados** en un solo comando (`video_subs.mp4`):
+
+```bash
+trilby transcribe "/home/user/Vídeos/video.mp4" --burn
+```
+
 Si pasás un `.json` ya existente, regenera `.ass` al instante sin volver a correr Whisper:
 
 ```bash
