@@ -31,19 +31,19 @@ Preparar el entorno aislado (una sola vez, requiere `uv`):
 trilby transcribe --install-env
 ```
 
-Transcribir un audio o video (genera automáticamente `.srt`, `.json` y `.ass` en la misma carpeta del video):
+Transcribir un audio o video (genera automáticamente `.json` y `.ass` en la misma carpeta del video):
 
 ```bash
 trilby transcribe "/ruta/al/video.mp4"
 ```
 
-Si pasás un `.json` ya existente, regenera `.srt` y `.ass` al instante sin volver a correr Whisper:
+Si pasás un `.json` ya existente, regenera `.ass` al instante sin volver a correr Whisper:
 
 ```bash
 trilby transcribe "/ruta/al/video.json" --max-words 4
 ```
 
-También podés indicar salidas puntuales si solo querés un formato (`--srt`, `--json` o `--ass`).
+Para generar subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
 
 ## Licencia
 
