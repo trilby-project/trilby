@@ -75,15 +75,9 @@ def build_srt(segments: list[dict[str, Any]]) -> str:
 
 def build_ass(
     segments: list[dict[str, Any]],
-    style: str = "highlight",
-    max_words: int = 4,
+    max_words: int = 5,
 ) -> str:
-    """Build animated word-by-word .ass subtitles from word-timestamped segments.
-
-    Styles:
-      - highlight: displays a short chunk (max_words) and highlights the active spoken word.
-      - build: reveals words progressively one by one as the narrator speaks.
-    """
+    """Build animated word-highlight .ass subtitles from word-timestamped segments."""
     header = "\n".join([
         "[Script Info]",
         "Title: Trilby Dynamic Subtitles",
@@ -118,27 +112,17 @@ def build_ass(
         for chunk in _chunk_words(words, max(1, max_words)):
             for i, word_item in enumerate(chunk):
                 w_start = word_item["start"]
-                # Extend smoothly to the next word's start inside the same chunk to avoid flicker
                 if i + 1 < len(chunk):
                     w_end = max(word_item["end"], chunk[i + 1]["start"])
                 else:
                     w_end = max(word_item["end"], w_start + 0.12)
 
-                if style == "build":
-                    visible = chunk[: i + 1]
-                    parts = [
-                        f"{active_color}{_escape_ass(w['word'])}{normal_color}"
-                        if idx == i
-                        else _escape_ass(w["word"])
-                        for idx, w in enumerate(visible)
-                    ]
-                else:  # highlight
-                    parts = [
-                        f"{active_color}{_escape_ass(w['word'])}{normal_color}"
-                        if idx == i
-                        else _escape_ass(w["word"])
-                        for idx, w in enumerate(chunk)
-                    ]
+                parts = [
+                    f"{active_color}{_escape_ass(w['word'])}{normal_color}"
+                    if idx == i
+                    else _escape_ass(w["word"])
+                    for idx, w in enumerate(chunk)
+                ]
 
                 line_text = " ".join(parts)
                 events.append(
@@ -190,7 +174,6 @@ def _write_outputs(
     srt_out: Path | None,
     json_out: Path | None,
     ass_out: Path | None,
-    ass_style: str,
     max_words: int,
 ) -> None:
     if srt_out is not None:
@@ -209,10 +192,10 @@ def _write_outputs(
     if ass_out is not None:
         ass_out.parent.mkdir(parents=True, exist_ok=True)
         ass_out.write_text(
-            build_ass(segments, style=ass_style, max_words=max_words),
+            build_ass(segments, max_words=max_words),
             encoding="utf-8",
         )
-        print(f"ASS ({ass_style}, max {max_words} palabras) guardado en: {ass_out}")
+        print(f"ASS guardado en: {ass_out} (max {max_words} palabras)")
 
 
 def _run_in_process(
@@ -224,7 +207,6 @@ def _run_in_process(
     srt_out: Path | None,
     json_out: Path | None,
     ass_out: Path | None,
-    ass_style: str,
     max_words: int,
 ) -> int:
     from faster_whisper import WhisperModel  # type: ignore[import-not-found]
@@ -257,7 +239,7 @@ def _run_in_process(
             }
         )
 
-    _write_outputs(json_segments, srt_out, json_out, ass_out, ass_style, max_words)
+    _write_outputs(json_segments, srt_out, json_out, ass_out, max_words)
     return 0
 
 
@@ -270,8 +252,7 @@ def run_transcribe(
     srt_path: str | None = None,
     json_path: str | None = None,
     ass_path: str | None = None,
-    ass_style: str = "highlight",
-    max_words: int = 4,
+    max_words: int = 5,
 ) -> int:
     """Transcribe audio/video (or convert an existing Trilby .json) to SRT/JSON/ASS."""
     src = Path(input_file).expanduser().resolve()
@@ -289,14 +270,14 @@ def run_transcribe(
         if not isinstance(segments, list):
             print("ERROR: El JSON de entrada no tiene formato de lista de segmentos.", file=sys.stderr)
             return 1
-        _write_outputs(segments, srt_out, json_out, ass_out, ass_style, max_words)
+        _write_outputs(segments, srt_out, json_out, ass_out, max_words)
         return 0
 
     # 1. If faster_whisper is available in the current interpreter, run directly.
     try:
         __import__("faster_whisper")
         return _run_in_process(
-            src, lang, model, compute_type, device, srt_out, json_out, ass_out, ass_style, max_words
+            src, lang, model, compute_type, device, srt_out, json_out, ass_out, max_words
         )
     except ImportError:
         pass
@@ -318,8 +299,6 @@ def run_transcribe(
             compute_type,
             "--device",
             device,
-            "--ass-style",
-            ass_style,
             "--max-words",
             str(max_words),
         ]

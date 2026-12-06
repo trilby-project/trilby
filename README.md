@@ -31,19 +31,16 @@ Preparar el entorno aislado (una sola vez, requiere `uv`):
 trilby transcribe --install-env
 ```
 
-Transcribir un audio o video (generando `.srt` estático, `.json` por palabra y/o `.ass` animado):
+Transcribir un audio o video (generando `.srt` estático, `.json` por palabra y/o `.ass` animado con resaltado por palabra, 5 palabras por bloque por defecto):
 
 ```bash
-trilby transcribe entrevista.mp4 --lang es --model small \
-  --srt entrevista.srt \
-  --json entrevista.json \
-  --ass entrevista.ass --ass-style highlight --max-words 4
+trilby transcribe entrevista.mp4 --srt entrevista.srt --json entrevista.json --ass entrevista.ass
 ```
 
-También podés regenerar subtítulos `.ass` (`highlight` o `build`) instantáneamente a partir de un `.json` ya generado sin volver a correr Whisper:
+También podés generar un `.ass` instantáneamente a partir de un `.json` ya existente sin volver a correr Whisper:
 
 ```bash
-trilby transcribe entrevista.json --ass entrevista_build.ass --ass-style build --max-words 4
+trilby transcribe entrevista.json --ass entrevista.ass
 ```
 
 ## Licencia
