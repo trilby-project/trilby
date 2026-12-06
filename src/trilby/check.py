@@ -744,7 +744,7 @@ def check_automation_and_mcp() -> list[CheckResult]:
     return results
 
 
-def run_doctor() -> list[CheckResult]:
+def run_check() -> list[CheckResult]:
     """Execute all read-only diagnostic checks."""
     results: list[CheckResult] = []
     results.extend(check_system())

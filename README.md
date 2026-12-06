@@ -2,35 +2,39 @@
 
 **Ingeniería abierta para la producción audiovisual sobre Fedora y el ecosistema RPM.**
 
-## `trilby doctor` (v0.1.0)
+Manifiesto oficial: [docs/MANIFESTO.md](docs/MANIFESTO.md).
 
-`trilby doctor` audita tu sistema Linux (en modo solo lectura, sin modificar nada) para verificar si está correctamente configurado para producción audiovisual, grabación y streaming de baja latencia:
+## Comandos disponibles (`v0.2.0`)
 
-- **Sistema y sesión:** distribución Fedora/RPM, versión de kernel y sesión gráfica (`Wayland` / `X11`).
+### 1. `trilby check`
+Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
+
+- **Sistema y sesión:** distribución Fedora/RPM, kernel y sesión gráfica (`Wayland` / `X11`).
 - **Audio (PipeWire):** estado de PipeWire, frecuencia de muestreo (48 kHz) y tamaño de buffer (*quantum* / latencia).
-- **GPU y codificación por hardware:** detección de GPU, perfiles `VA-API` (`vainfo`), `NVENC`, presencia de `mesa-va-drivers-freeworld` en Fedora y encoders reales en `ffmpeg` (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi`, `h264_nvenc`, `libopus`, `aac`).
-- **Captura de video (V4L2):** detección de cámaras y formatos soportados (`YUYV`, `MJPEG`).
-- **Stack de producción y red:** `obs`, `kdenlive`, `ffmpeg`, `podman`, `tailscale` y `cockpit`.
-
-### Uso rápido
-
-Sin instalar dependencias externas (Python 3 estándar):
+- **GPU y codificación por hardware:** inspección por nodo DRM (`/dev/dri/renderD*` para sistemas multi-GPU), perfiles `VA-API`, `NVENC` y encoders reales en `ffmpeg` cruzados con tu GPU.
+- **Captura de video (V4L2):** cámaras y formatos soportados (`YUYV`, `MJPEG`).
+- **Herramientas y duplicados:** `OBS Studio`, `Kdenlive`, `Podman`, `Tailscale`, `Cockpit`, alertando si existen instalaciones duplicadas RPM + Flatpak.
+- **Broadcast & Ingesta (Hub):** detección de `MediaMTX`, `Datarhei Restreamer` y `SRS` (nativos o en contenedores Podman/Docker).
+- **Automatización & MCP:** `melt` (MLT XML), `Drift`, `Natron`, `HandBrake`, `Node.js/npx` y runtime MCP (`uv` / Python `mcp`).
 
 ```bash
-PYTHONPATH=src python3 -m trilby doctor
+trilby check
+trilby check --json
 ```
 
-Salida estructurada en JSON (para automatización o agentes):
+### 2. `trilby transcribe`
+Transcripción local con marcas de tiempo exactas por palabra mediante `faster-whisper` (`word_timestamps=True`, `vad_filter=True`), con salida en `.srt` y `.json`.
+
+Preparar el entorno aislado (una sola vez, requiere `uv`):
 
 ```bash
-PYTHONPATH=src python3 -m trilby doctor --json
+trilby transcribe --install-env
 ```
 
-Instalación editable local:
+Transcribir un audio o video:
 
 ```bash
-pip install --no-build-isolation --no-deps -e .
-trilby doctor
+trilby transcribe entrevista.mp4 --lang es --model small --srt entrevista.srt --json entrevista.json
 ```
 
 ## Licencia

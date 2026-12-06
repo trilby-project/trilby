@@ -7,7 +7,8 @@ import json
 import sys
 
 from trilby import __version__
-from trilby.doctor import CheckResult, run_doctor
+from trilby.check import CheckResult, run_check
+from trilby.transcribe import install_transcribe_env, run_transcribe
 
 _COLORS = {
     "OK": "\033[32m",
@@ -37,7 +38,7 @@ def _print_report(results: list[CheckResult]) -> None:
     dim = _COLORS["DIM"] if color else ""
     reset = _COLORS["RESET"] if color else ""
 
-    print(f"{bold}Trilby Doctor v{__version__}{reset} — Diagnóstico de producción audiovisual")
+    print(f"{bold}Trilby Check v{__version__}{reset} — Diagnóstico de producción audiovisual")
     print("=" * 68)
 
     current_cat = None
@@ -73,21 +74,68 @@ def main(argv: list[str] | None = None) -> int:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    doc_parser = subparsers.add_parser(
-        "doctor",
+    # trilby check
+    check_parser = subparsers.add_parser(
+        "check",
         help="Audita el sistema (solo lectura) para producción audiovisual y broadcast.",
     )
-    doc_parser.add_argument(
+    check_parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
         help="Imprime el diagnóstico en formato JSON estructurado.",
     )
 
+    # trilby transcribe
+    tr_parser = subparsers.add_parser(
+        "transcribe",
+        help="Transcribe audio/video localmente con timestamps exactos por palabra (faster-whisper).",
+    )
+    tr_parser.add_argument(
+        "input",
+        nargs="?",
+        help="Ruta al archivo de audio o video",
+    )
+    tr_parser.add_argument(
+        "--lang",
+        default="es",
+        help="Idioma (por defecto: es)",
+    )
+    tr_parser.add_argument(
+        "--model",
+        default="small",
+        help="Modelo Whisper: tiny, base, small, medium, large-v3 (por defecto: small)",
+    )
+    tr_parser.add_argument(
+        "--device",
+        default="cpu",
+        help="Dispositivo de inferencia: cpu, cuda, auto (por defecto: cpu)",
+    )
+    tr_parser.add_argument(
+        "--compute-type",
+        default="int8",
+        dest="compute_type",
+        help="Precisión de cómputo: int8, float16, float32 (por defecto: int8)",
+    )
+    tr_parser.add_argument(
+        "--srt",
+        help="Ruta opcional para guardar subtítulos .srt",
+    )
+    tr_parser.add_argument(
+        "--json",
+        dest="json_out",
+        help="Ruta opcional para guardar JSON con timestamps por palabra",
+    )
+    tr_parser.add_argument(
+        "--install-env",
+        action="store_true",
+        help="Instala el entorno aislado de faster-whisper (uv + Python 3.12 + av<17)",
+    )
+
     args = parser.parse_args(argv)
 
-    if args.command == "doctor":
-        results = run_doctor()
+    if args.command == "check":
+        results = run_check()
         if args.as_json:
             payload = {
                 "version": __version__,
@@ -99,5 +147,20 @@ def main(argv: list[str] | None = None) -> int:
 
         has_fail = any(r.status == "FAIL" for r in results)
         return 1 if has_fail else 0
+
+    if args.command == "transcribe":
+        if args.install_env:
+            return install_transcribe_env()
+        if not args.input:
+            tr_parser.error("Debés indicar un archivo de entrada o usar --install-env.")
+        return run_transcribe(
+            input_file=args.input,
+            lang=args.lang,
+            model=args.model,
+            compute_type=args.compute_type,
+            device=args.device,
+            srt_path=args.srt,
+            json_path=args.json_out,
+        )
 
     return 0

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trilby-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Audiovisual production & broadcast engineering CLI for Fedora and RPM-based Linux systems"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -22,6 +22,9 @@ classifiers = [
     "Topic :: Multimedia :: Video",
     "Topic :: System :: Systems Administration",
 ]
+
+[project.optional-dependencies]
+transcribe = ["faster-whisper", "av<17"]
 
 [project.scripts]
 trilby = "trilby.cli:main"
