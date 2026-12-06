@@ -264,6 +264,13 @@ def run_transcribe(
     json_out = Path(json_path).expanduser().resolve() if json_path else None
     ass_out = Path(ass_path).expanduser().resolve() if ass_path else None
 
+    # If no explicit output flags were given, auto-generate alongside the input file
+    if srt_out is None and json_out is None and ass_out is None:
+        srt_out = src.with_suffix(".srt")
+        ass_out = src.with_suffix(".ass")
+        if src.suffix.lower() != ".json":
+            json_out = src.with_suffix(".json")
+
     # Fast path: reuse an existing word-timestamped JSON without re-running Whisper
     if src.suffix.lower() == ".json":
         segments = json.loads(src.read_text(encoding="utf-8"))
