@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trilby-cli"
+version = "0.1.0"
+description = "Audiovisual production & broadcast engineering CLI for Fedora and RPM-based Linux systems"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Trilby Project", email = "trilbynews@gmail.com"}
+]
+keywords = ["fedora", "rpm", "pipewire", "obs", "ffmpeg", "broadcast", "audiovisual", "linux"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Video",
+    "Topic :: System :: Systems Administration",
+]
+
+[project.scripts]
+trilby = "trilby.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
