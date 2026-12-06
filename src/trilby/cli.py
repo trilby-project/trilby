@@ -119,12 +119,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     tr_parser.add_argument(
         "--srt",
-        help="Ruta opcional para guardar subtítulos .srt",
+        help="Ruta opcional para guardar subtítulos estáticos .srt",
     )
     tr_parser.add_argument(
         "--json",
         dest="json_out",
         help="Ruta opcional para guardar JSON con timestamps por palabra",
+    )
+    tr_parser.add_argument(
+        "--ass",
+        help="Ruta opcional para guardar subtítulos animados palabra por palabra (.ass)",
+    )
+    tr_parser.add_argument(
+        "--ass-style",
+        choices=("highlight", "build"),
+        default="highlight",
+        dest="ass_style",
+        help="Estilo de animación .ass: 'highlight' (resalta palabra activa) o 'build' (aparecen una a una)",
+    )
+    tr_parser.add_argument(
+        "--max-words",
+        type=int,
+        default=4,
+        dest="max_words",
+        help="Máximo de palabras por bloque en .ass (por defecto: 4)",
     )
     tr_parser.add_argument(
         "--install-env",
@@ -161,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
             device=args.device,
             srt_path=args.srt,
             json_path=args.json_out,
+            ass_path=args.ass,
+            ass_style=args.ass_style,
+            max_words=args.max_words,
         )
 
     return 0
