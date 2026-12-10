@@ -23,10 +23,10 @@ Construimos sobre la línea tecnológica de **Fedora** y el ecosistema **RPM**, 
 
 Nuestro enfoque técnico se apoya en cuatro pilares:
 
-- **Stack de sistema moderno:** Wayland, PipeWire de baja latencia, aceleración por hardware en GPU y contenedores reproducibles con Podman.
+- **Stack de sistema moderno:** Wayland, PipeWire de baja latencia, captura V4L2, aceleración por hardware sobre DRM/VA-API y contenedores reproducibles con Podman.
 - **Transmisión e ingesta en red:** flujos optimizados con OBS Studio, protocolos de transporte de baja latencia (SRT, WebRTC, RTSP) y arquitectura local sin dependencia innecesaria de servicios en la nube.
 - **Procesamiento de audio y video automatizado:** herramientas propias en Python para limpieza y normalización de sonido, subtitulado local y generación programática de video.
-- **Control agéntico y formatos abiertos:** integración de agentes de IA mediante **MCP (Model Context Protocol)** y estándares abiertos (XML/MLT, FFmpeg, Kdenlive y ecosistemas modernos como Remotion), llevando la edición y el montaje al terreno del código.
+- **Control agéntico y formatos abiertos:** integración de agentes de IA mediante **MCP (Model Context Protocol)**, editores preparados para automatización como **Drift** y **Kdenlive**, y estándares abiertos (XML/MLT, FFmpeg, subtítulos ASS/SRT y ecosistemas modernos como Remotion), llevando la edición y el montaje al terreno del código.
 
 ---
 
