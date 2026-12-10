@@ -4,6 +4,26 @@
 
 Manifiesto oficial: [docs/MANIFESTO.md](docs/MANIFESTO.md).
 
+## Instalación rápida (Fedora / Linux)
+
+**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`.
+
+### Opción 1 — Instalación en una línea con `uv` (recomendada)
+```bash
+uv tool install git+https://github.com/trilby-project/trilby.git
+trilby check
+```
+
+### Opción 2 — Clonando el repositorio
+```bash
+git clone https://github.com/trilby-project/trilby.git
+cd trilby
+pip install --user --no-build-isolation --no-deps -e .
+trilby check
+```
+
+*(También podés probarlo sin instalar nada: `PYTHONPATH=src python3 -m trilby check`).*
+
 ## Comandos disponibles (`v0.2.0`)
 
 ### 1. `trilby check`
