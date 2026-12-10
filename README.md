@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.3.0`)
+## Available Commands (`v0.4.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -103,6 +103,31 @@ trilby audio "/home/user/Videos/video.mp4" --keep-video
 
 # Compare all 4 tone presets on the first 15 seconds
 trilby audio "/home/user/Videos/video.mp4" --tone compare -s 0 -t 15
+```
+
+### 4. `trilby extract`
+Extract a clean 48 kHz audio track from any video file (`wav`, `mp3`, `opus`, or `flac`):
+
+```bash
+# Default: lossless 48 kHz WAV alongside the video
+trilby extract "/home/user/Videos/video.mp4"
+
+# Extract mono Opus or MP3 from a specific segment
+trilby extract "/home/user/Videos/video.mp4" --format opus --mono -s 10 -t 30
+```
+
+### 5. `trilby mic`
+Real-time virtual clean microphone on **PipeWire** (**`Trilby Clean Mic`**) powered by the **DeepFilterNet LADSPA** plugin (`libdeep_filter_ladspa.so`, dual MIT/Apache-2.0). Removes keyboard clicks, fan noise, and background hum live across OBS Studio, Discord, Zoom, and browsers.
+
+```bash
+# Enable real-time virtual clean mic (downloads LADSPA plugin automatically if missing)
+trilby mic on
+
+# Check live PipeWire status
+trilby mic status
+
+# Disable and remove the PipeWire filter cleanly
+trilby mic off
 ```
 
 ---

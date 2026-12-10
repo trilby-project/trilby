@@ -9,6 +9,8 @@ import sys
 from trilby import __version__
 from trilby.audio import install_audio_env, run_audio
 from trilby.check import CheckResult, run_check
+from trilby.extract import run_extract
+from trilby.mic import install_mic_plugin, mic_off, mic_on, mic_status
 from trilby.transcribe import install_transcribe_env, run_transcribe
 
 _COLORS = {
@@ -203,6 +205,62 @@ def main(argv: list[str] | None = None) -> int:
         help="Download standalone DeepFilterNet native binary (Linux x86_64, ~20 MB).",
     )
 
+    # trilby extract
+    ext_parser = subparsers.add_parser(
+        "extract",
+        help="Extract a clean 48 kHz audio track from any video file (wav, mp3, opus, flac).",
+    )
+    ext_parser.add_argument(
+        "input",
+        help="Path to input video or media file.",
+    )
+    ext_parser.add_argument(
+        "-f",
+        "--format",
+        choices=("wav", "mp3", "opus", "flac"),
+        default="wav",
+        dest="fmt",
+        help="Output audio format: wav (default, 48 kHz PCM), mp3, opus, or flac.",
+    )
+    ext_parser.add_argument(
+        "-o",
+        "--output",
+        help="Optional output path (default: <input>.<format> alongside the input file).",
+    )
+    ext_parser.add_argument(
+        "-s",
+        "--start",
+        help="Optional start offset in seconds (e.g. 0 or 12.5).",
+    )
+    ext_parser.add_argument(
+        "-t",
+        "--duration",
+        help="Optional clip duration in seconds (e.g. 15).",
+    )
+    ext_parser.add_argument(
+        "--mono",
+        action="store_true",
+        help="Downmix extracted audio to mono (1 channel).",
+    )
+
+    # trilby mic
+    mic_parser = subparsers.add_parser(
+        "mic",
+        help="Manage the real-time 'Trilby Clean Mic' virtual PipeWire source (DeepFilterNet LADSPA).",
+    )
+    mic_parser.add_argument(
+        "action",
+        choices=("on", "off", "status", "install"),
+        help="Action: on (enable virtual mic), off (disable), status, or install (download LADSPA plugin).",
+    )
+    mic_parser.add_argument(
+        "--atten",
+        type=int,
+        default=85,
+        dest="atten_lim",
+        help="DeepFilterNet maximum attenuation limit in dB for 'on' (default: 85).",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -251,5 +309,24 @@ def main(argv: list[str] | None = None) -> int:
             atten_lim=args.atten_lim,
             keep_video=args.keep_video,
         )
+
+    if args.command == "extract":
+        return run_extract(
+            input_file=args.input,
+            fmt=args.fmt,
+            output_path=args.output,
+            start=args.start,
+            duration=args.duration,
+            mono=args.mono,
+        )
+
+    if args.command == "mic":
+        if args.action == "install":
+            return install_mic_plugin()
+        if args.action == "on":
+            return mic_on(atten_lim=args.atten_lim)
+        if args.action == "off":
+            return mic_off()
+        return mic_status()
 
     return 0

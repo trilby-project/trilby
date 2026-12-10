@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.3.0`)
+## Comandos disponibles (`v0.4.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -103,6 +103,31 @@ trilby audio "/home/user/Vídeos/video.mp4" --keep-video
 
 # Comparar los 4 perfiles en 15 segundos
 trilby audio "/home/user/Vídeos/video.mp4" --tone compare -s 0 -t 15
+```
+
+### 4. `trilby extract`
+Extrae la pista de audio limpia a 48 kHz desde cualquier video (`wav`, `mp3`, `opus` o `flac`):
+
+```bash
+# Por defecto: WAV 48 kHz sin pérdida en la misma carpeta del video
+trilby extract "/home/user/Vídeos/video.mp4"
+
+# Extraer Opus o MP3 en mono de un tramo específico
+trilby extract "/home/user/Vídeos/video.mp4" --format opus --mono -s 10 -t 30
+```
+
+### 5. `trilby mic`
+Micrófono virtual limpio en tiempo real sobre **PipeWire** (**`Trilby Clean Mic`**) usando el plugin LADSPA de **DeepFilterNet** (`libdeep_filter_ladspa.so`, licencia MIT/Apache-2.0). Elimina ruidos de teclado, ventiladores y zumbidos **en vivo** en OBS Studio, Discord, Zoom y navegadores.
+
+```bash
+# Activar el micrófono virtual limpio (descarga el plugin LADSPA automáticamente la primera vez)
+trilby mic on
+
+# Verificar estado en PipeWire
+trilby mic status
+
+# Desactivar y limpiar la configuración de PipeWire
+trilby mic off
 ```
 
 ---

@@ -24,7 +24,9 @@ trilby/
 │   ├── cli.py               # Argument parser and ANSI/JSON output
 │   ├── check.py             # Read-only system diagnostics (`trilby check`)
 │   ├── transcribe.py        # Transcription + .ass/.srt subtitles + --burn
-│   └── audio.py             # Voice cleanup + FFmpeg tone presets (`trilby audio`)
+│   ├── audio.py             # Voice cleanup + FFmpeg tone presets (`trilby audio`)
+│   ├── extract.py           # Audio track extraction (`trilby extract`)
+│   └── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
 ├── pyproject.toml
 ├── README.md                # English README
 ├── README.es.md             # Spanish README
@@ -75,6 +77,23 @@ trilby audio --install-env
 trilby audio "/home/user/Videos/video.mp4"
 trilby audio "/home/user/Videos/video.mp4" --keep-video
 trilby audio "/home/user/Videos/video.mp4" --tone compare -s 0 -t 15
+```
+
+### `trilby extract`
+Extracts a 48 kHz audio track (`wav`, `mp3`, `opus`, `flac`) from any video file (`--mono`, `-s`, `-t`, `-o`).
+
+```bash
+trilby extract "/home/user/Videos/video.mp4"
+trilby extract "/home/user/Videos/video.mp4" --format opus --mono
+```
+
+### `trilby mic`
+Manages the real-time `Trilby Clean Mic` PipeWire virtual source using DeepFilterNet LADSPA (`~/.config/pipewire/pipewire.conf.d/99-trilby-clean-mic.conf`).
+
+```bash
+trilby mic on [--atten 85]
+trilby mic status
+trilby mic off
 ```
 
 ---
