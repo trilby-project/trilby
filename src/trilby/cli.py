@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     # trilby audio
     aud_parser = subparsers.add_parser(
         "audio",
-        help="Limpia y restaura voz localmente: 'fast' (DeepFilterNet), 'studio' (resemble-enhance) o 'compare'.",
+        help="Limpia ruido de voz localmente (DeepFilterNet) con perfiles de tono en FFmpeg.",
     )
     aud_parser.add_argument(
         "input",
@@ -163,15 +163,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Ruta al archivo de audio o video",
     )
     aud_parser.add_argument(
-        "--mode",
-        choices=("fast", "studio", "compare"),
-        default="fast",
-        help="Perfil: 'fast' (DeepFilterNet, rápido en CPU), 'studio' (resemble-enhance, eco/sala) o 'compare' (genera original + ambos para A/B)",
+        "--tone",
+        choices=("raw", "natural", "warm", "radio", "compare"),
+        default="warm",
+        help="Perfil de tono: raw, natural, warm (defecto), radio o compare (genera los 4)",
     )
     aud_parser.add_argument(
         "-o",
         "--output",
-        help="Ruta de salida opcional (por defecto: <archivo>_<mode>.mp3 o .mp4 con --keep-video)",
+        help="Ruta de salida opcional (por defecto: <archivo>_<tone>.mp3 o .mp4 con --keep-video)",
     )
     aud_parser.add_argument(
         "-s",
@@ -184,28 +184,23 @@ def main(argv: list[str] | None = None) -> int:
         help="Duración en segundos del tramo a procesar (ej: 15)",
     )
     aud_parser.add_argument(
-        "--nfe",
+        "--atten",
         type=int,
-        default=16,
-        help="Pasos de difusión para modo 'studio' / resemble-enhance (por defecto: 16)",
+        default=85,
+        dest="atten_lim",
+        help="Límite de atenuación de ruido de DeepFilterNet en dB (por defecto: 85)",
     )
     aud_parser.add_argument(
         "--keep-video",
         action="store_true",
         dest="keep_video",
-        help="Si la entrada es video, devuelve un MP4 con el audio restaurado",
-    )
-    aud_parser.add_argument(
-        "--no-radio",
-        action="store_true",
-        dest="no_radio",
-        help="Omite la cadena de EQ/compresión/loudnorm (-16 LUFS) y deja la salida cruda del motor",
+        help="Si la entrada es video, devuelve un MP4 con el audio limpio",
     )
     aud_parser.add_argument(
         "--install-env",
-        choices=("fast", "studio", "all"),
-        dest="install_audio_target",
-        help="Instala el entorno aislado del motor: 'fast' (DeepFilterNet), 'studio' (resemble-enhance) o 'all'",
+        action="store_true",
+        dest="install_audio",
+        help="Descarga el binario nativo DeepFilterNet (Linux x86_64, ~20 MB)",
     )
 
     args = parser.parse_args(argv)
@@ -243,19 +238,18 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "audio":
-        if args.install_audio_target:
-            return install_audio_env(args.install_audio_target)
+        if args.install_audio:
+            return install_audio_env()
         if not args.input:
-            aud_parser.error("Debés indicar un archivo de entrada o usar --install-env fast|studio|all.")
+            aud_parser.error("Debés indicar un archivo de entrada o usar --install-env.")
         return run_audio(
             input_file=args.input,
-            mode=args.mode,
+            tone=args.tone,
             output_path=args.output,
             start=args.start,
             duration=args.duration,
-            nfe=args.nfe,
+            atten_lim=args.atten_lim,
             keep_video=args.keep_video,
-            apply_radio=not args.no_radio,
         )
 
     return 0

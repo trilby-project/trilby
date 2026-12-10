@@ -72,29 +72,30 @@ trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
 Para generar subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
 
 ### 3. `trilby audio`
-Limpieza y restauración local de voz con cadena cálida de estudio en FFmpeg (`-16 LUFS`) y tres modos:
-- **`fast`** (*DeepFilterNet*, MIT/Apache-2.0): eliminación rápida de ruido de fondo en CPU.
-- **`studio`** (*resemble-enhance*, MIT): restauración neuronal + eliminación de eco/reverberación de sala.
-- **`compare`**: procesa el mismo tramo con original + `fast` + `studio` para comparación A/B directa.
+Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~20 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
+- **`raw`**: solo DeepFilterNet (limpio, sin EQ ni compresión).
+- **`natural`**: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS`.
+- **`warm`** *(por defecto)*: cuerpo equilibrado (`+3.5 dB` en 120 Hz, `+1.5 dB` en 220 Hz, `-1.5 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
+- **`radio`**: cuerpo fuerte de locución (`+7 dB` en 120 Hz, `+2.5 dB` en 220 Hz, `-3 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
+- **`compare`**: genera los 4 perfiles sobre el mismo tramo para elegir con el oído.
 
-Instalar motores aislados (una sola vez):
+Instalar DeepFilterNet (una sola vez, ~20 MB):
 
 ```bash
-trilby audio --install-env fast
-trilby audio --install-env studio
+trilby audio --install-env
 ```
 
 Uso:
 
 ```bash
-# Limpieza rápida de ruido (genera video_fast.mp3 en la misma carpeta)
-trilby audio "/home/user/Vídeos/video.mp4" --mode fast
+# Limpieza con perfil equilibrado por defecto (genera video_warm.mp3)
+trilby audio "/home/user/Vídeos/video.mp4"
 
-# Restauración de estudio y reempaquetado de video (genera video_studio.mp4)
-trilby audio "/home/user/Vídeos/video.mp4" --mode studio --keep-video
+# Perfil radio y devolver MP4 listo (genera video_radio.mp4)
+trilby audio "/home/user/Vídeos/video.mp4" --tone radio --keep-video
 
-# Comparación A/B en los primeros 15 segundos (genera _original.mp3, _fast.mp3 y _studio.mp3)
-trilby audio "/home/user/Vídeos/video.mp4" --mode compare -s 0 -t 15
+# Comparar los 4 perfiles en 15 segundos (genera _raw, _natural, _warm y _radio)
+trilby audio "/home/user/Vídeos/video.mp4" --tone compare -s 0 -t 15
 ```
 
 ## Licencia

@@ -62,17 +62,16 @@ trilby transcribe "/home/user/Vídeos/video.mp4" --burn
 ```
 
 ### `trilby audio`
-Limpia y restaura voz localmente con dos motores open source (`fast` → DeepFilterNet; `studio` → resemble-enhance) + cadena broadcast en FFmpeg (`-16 LUFS`), y modo `compare` para pruebas A/B.
+Limpia ruido de voz localmente con **DeepFilterNet** (binario nativo Rust, ~20 MB) y aplica perfiles de tono en FFmpeg (`raw`, `natural`, `warm` por defecto, `radio`, o `compare` para generar los 4).
 
 ```bash
-# Instalar motores aislados (fast, studio o all)
-trilby audio --install-env fast
-trilby audio --install-env studio
+# Instalar DeepFilterNet (una sola vez)
+trilby audio --install-env
 
-# Limpiar audio o comparar ambos motores en 15 segundos
-trilby audio "/home/user/Vídeos/video.mp4" --mode fast
-trilby audio "/home/user/Vídeos/video.mp4" --mode studio --keep-video
-trilby audio "/home/user/Vídeos/video.mp4" --mode compare -s 0 -t 15
+# Limpiar audio o comparar los 4 perfiles en 15 segundos
+trilby audio "/home/user/Vídeos/video.mp4"
+trilby audio "/home/user/Vídeos/video.mp4" --tone radio --keep-video
+trilby audio "/home/user/Vídeos/video.mp4" --tone compare -s 0 -t 15
 ```
 
 ---
