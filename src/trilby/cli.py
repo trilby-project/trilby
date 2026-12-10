@@ -165,8 +165,8 @@ def main(argv: list[str] | None = None) -> int:
     aud_parser.add_argument(
         "--tone",
         choices=("raw", "natural", "warm", "radio", "compare"),
-        default="warm",
-        help="Perfil de tono: raw, natural, warm (defecto), radio o compare (genera los 4)",
+        default="natural",
+        help="Perfil de tono: raw, natural (defecto), warm, radio o compare (genera los 4)",
     )
     aud_parser.add_argument(
         "-o",

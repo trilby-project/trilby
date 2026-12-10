@@ -74,8 +74,8 @@ Para generar subtítulos estáticos `.srt` o rutas personalizadas, indicá el fl
 ### 3. `trilby audio`
 Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~20 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
 - **`raw`**: solo DeepFilterNet (limpio, sin EQ ni compresión).
-- **`natural`**: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS`.
-- **`warm`** *(por defecto)*: cuerpo equilibrado (`+3.5 dB` en 120 Hz, `+1.5 dB` en 220 Hz, `-1.5 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
+- **`natural`** *(por defecto)*: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS` (voz limpia y fiel).
+- **`warm`**: cuerpo equilibrado (`+3.5 dB` en 120 Hz, `+1.5 dB` en 220 Hz, `-1.5 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
 - **`radio`**: cuerpo fuerte de locución (`+7 dB` en 120 Hz, `+2.5 dB` en 220 Hz, `-3 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
 - **`compare`**: genera los 4 perfiles sobre el mismo tramo para elegir con el oído.
 
@@ -88,7 +88,7 @@ trilby audio --install-env
 Uso:
 
 ```bash
-# Limpieza con perfil equilibrado por defecto (genera video_warm.mp3)
+# Limpieza con perfil natural por defecto (genera video_natural.mp3)
 trilby audio "/home/user/Vídeos/video.mp4"
 
 # Perfil radio y devolver MP4 listo (genera video_radio.mp4)

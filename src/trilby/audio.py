@@ -167,7 +167,7 @@ def _apply_tone_and_export(
 
 def run_audio(
     input_file: str,
-    tone: str = "warm",
+    tone: str = "natural",
     output_path: str | None = None,
     start: str | None = None,
     duration: str | None = None,

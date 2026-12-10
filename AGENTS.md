@@ -62,7 +62,7 @@ trilby transcribe "/home/user/Vídeos/video.mp4" --burn
 ```
 
 ### `trilby audio`
-Limpia ruido de voz localmente con **DeepFilterNet** (binario nativo Rust, ~20 MB) y aplica perfiles de tono en FFmpeg (`raw`, `natural`, `warm` por defecto, `radio`, o `compare` para generar los 4).
+Limpia ruido de voz localmente con **DeepFilterNet** (binario nativo Rust, ~20 MB) y aplica perfiles de tono en FFmpeg (`raw`, `natural` por defecto, `warm`, `radio`, o `compare` para generar los 4).
 
 ```bash
 # Instalar DeepFilterNet (una sola vez)
