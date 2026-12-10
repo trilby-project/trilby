@@ -24,7 +24,7 @@ trilby check
 
 *(También podés probarlo sin instalar nada: `PYTHONPATH=src python3 -m trilby check`).*
 
-## Comandos disponibles (`v0.2.0`)
+## Comandos disponibles (`v0.3.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -70,6 +70,32 @@ trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
 ```
 
 Para generar subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
+
+### 3. `trilby audio`
+Limpieza y restauración local de voz con cadena cálida de estudio en FFmpeg (`-16 LUFS`) y tres modos:
+- **`fast`** (*DeepFilterNet*, MIT/Apache-2.0): eliminación rápida de ruido de fondo en CPU.
+- **`studio`** (*resemble-enhance*, MIT): restauración neuronal + eliminación de eco/reverberación de sala.
+- **`compare`**: procesa el mismo tramo con original + `fast` + `studio` para comparación A/B directa.
+
+Instalar motores aislados (una sola vez):
+
+```bash
+trilby audio --install-env fast
+trilby audio --install-env studio
+```
+
+Uso:
+
+```bash
+# Limpieza rápida de ruido (genera video_fast.mp3 en la misma carpeta)
+trilby audio "/home/user/Vídeos/video.mp4" --mode fast
+
+# Restauración de estudio y reempaquetado de video (genera video_studio.mp4)
+trilby audio "/home/user/Vídeos/video.mp4" --mode studio --keep-video
+
+# Comparación A/B en los primeros 15 segundos (genera _original.mp3, _fast.mp3 y _studio.mp3)
+trilby audio "/home/user/Vídeos/video.mp4" --mode compare -s 0 -t 15
+```
 
 ## Licencia
 

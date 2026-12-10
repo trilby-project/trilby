@@ -21,7 +21,8 @@ trilby/
 │   ├── __main__.py          # Entry point `python3 -m trilby`
 │   ├── cli.py               # Parser de comandos y salida ANSI/JSON
 │   ├── check.py             # Diagnóstico solo lectura (`trilby check`)
-│   └── transcribe.py        # Transcripción + subtítulos .ass/.srt + --burn
+│   ├── transcribe.py        # Transcripción + subtítulos .ass/.srt + --burn
+│   └── audio.py             # Limpieza y restauración de voz (`trilby audio`)
 ├── pyproject.toml
 ├── README.md
 └── LICENSE
@@ -58,6 +59,20 @@ trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
 trilby transcribe "/home/user/Vídeos/video.mp4" --burn
 
 # Opciones útiles: --lang es|en|pt, --model small|turbo|medium|large-v3, --srt <ruta>, --max-words <N>
+```
+
+### `trilby audio`
+Limpia y restaura voz localmente con dos motores open source (`fast` → DeepFilterNet; `studio` → resemble-enhance) + cadena broadcast en FFmpeg (`-16 LUFS`), y modo `compare` para pruebas A/B.
+
+```bash
+# Instalar motores aislados (fast, studio o all)
+trilby audio --install-env fast
+trilby audio --install-env studio
+
+# Limpiar audio o comparar ambos motores en 15 segundos
+trilby audio "/home/user/Vídeos/video.mp4" --mode fast
+trilby audio "/home/user/Vídeos/video.mp4" --mode studio --keep-video
+trilby audio "/home/user/Vídeos/video.mp4" --mode compare -s 0 -t 15
 ```
 
 ---
