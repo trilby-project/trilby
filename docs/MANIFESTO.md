@@ -1,41 +1,43 @@
+> **English** | [Español](MANIFESTO.es.md)
+
 # Trilby
 
-**Ingeniería abierta para la producción audiovisual.**
+**Open engineering for audiovisual production.**
 
-Trilby desarrolla flujos de trabajo, herramientas e infraestructura para producir, transmitir y automatizar contenido audiovisual con estándar profesional, sin depender de ecosistemas cerrados ni quedar cautivo de suites privativas como Adobe Premiere o Final Cut Pro.
-
----
-
-## Qué hacemos
-
-Trilby opera en dos frentes inseparables:
-
-1. **Ingeniería y laboratorio multimedia**  
-   Diseñamos entornos reproducibles, pipelines de automatización con inteligencia artificial y herramientas propias sobre software libre para cubrir todo el ciclo de producción: ingesta, audio, transmisión, edición y renderizado.
-2. **Divulgación técnica basada en producción real**  
-   Publicamos análisis, benchmarks, guías y novedades nacidas directamente de lo que construimos y operamos. No escribimos sobre teoría: cada pieza que publicamos se produce dentro del propio entorno de Trilby.
+Trilby builds workflows, tools, and infrastructure to produce, stream, and automate audiovisual content to professional standards — without relying on closed ecosystems or getting locked into proprietary suites like Adobe Premiere or Final Cut Pro.
 
 ---
 
-## Arquitectura y criterio técnico
+## What we do
 
-Construimos sobre la línea tecnológica de **Fedora** y el ecosistema **RPM**, elegidos por su cercanía a la vanguardia del kernel, la solidez de su stack multimedia moderno y su capacidad de escalar hacia entornos productivos exigentes.
+Trilby operates on two inseparable fronts:
 
-Nuestro enfoque técnico se apoya en cuatro pilares:
-
-- **Stack de sistema moderno:** Wayland, PipeWire de baja latencia, captura V4L2, aceleración por hardware sobre DRM/VA-API y contenedores reproducibles con Podman.
-- **Transmisión e ingesta en red:** flujos optimizados con OBS Studio, protocolos de transporte de baja latencia (SRT, WebRTC, RTSP) y arquitectura local sin dependencia innecesaria de servicios en la nube.
-- **Procesamiento de audio y video automatizado:** herramientas propias en Python para limpieza y normalización de sonido, subtitulado local y generación programática de video.
-- **Control agéntico y formatos abiertos:** integración de agentes de IA mediante **MCP (Model Context Protocol)**, editores preparados para automatización como **Drift** y **Kdenlive**, y estándares abiertos (XML/MLT, FFmpeg, subtítulos ASS/SRT y ecosistemas modernos como Remotion), llevando la edición y el montaje al terreno del código.
+1. **Multimedia engineering and lab**  
+   We design reproducible environments, AI automation pipelines, and purpose-built open tools covering the full production lifecycle: ingest, audio cleanup, live streaming, editing, and rendering.
+2. **Technical publishing grounded in real production**  
+   We publish analyses, benchmarks, guides, and updates born directly from what we build and run. We do not write about theory: every piece we publish is produced inside Trilby's own stack.
 
 ---
 
-## Código y comunidad
+## Architecture and technical principles
 
-A través de nuestros repositorios en **GitHub** compartimos código, scripts, configuraciones de entorno, conectores MCP y documentación técnica abierta. Creemos que la excelencia técnica se demuestra con herramientas que cualquiera puede auditar, reproducir y llevar a producción.
+We build on the **Fedora** technological line and the **RPM** ecosystem, chosen for their proximity to upstream kernel innovation, the maturity of their modern multimedia stack, and their ability to scale into demanding production environments.
 
-**Menos dependencia. Más control técnico. Mejor producción.**
+Our technical approach rests on four pillars:
+
+- **Modern system stack:** Wayland, low-latency PipeWire, V4L2 capture, hardware acceleration over DRM/VA-API, and reproducible containers with Podman.
+- **Network ingest and streaming:** tuned OBS Studio workflows, low-latency transport protocols (SRT, WebRTC, RTSP), and local-first architecture without unnecessary cloud dependencies.
+- **Automated audio and video processing:** purpose-built tools for local voice noise removal and loudness normalization, word-level transcription, and programmatic video generation.
+- **Agentic control and open formats:** AI agent integration via **MCP (Model Context Protocol)**, automation-ready editors such as **Drift** and **Kdenlive**, and open standards (XML/MLT, FFmpeg, ASS/SRT subtitles, and modern ecosystems like Remotion), bringing editing and assembly into code.
 
 ---
 
-**Contacto:** trilbynews@gmail.com
+## Code and community
+
+Through our **GitHub** repositories we share code, environment configurations, MCP connectors, and open technical documentation. Technical excellence is proven with tools anyone can audit, reproduce, and take into production.
+
+**Less lock-in. More technical control. Better production.**
+
+---
+
+**Contact:** trilbynews@gmail.com

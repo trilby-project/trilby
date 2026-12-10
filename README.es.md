@@ -1,0 +1,112 @@
+> [English](README.md) | **Español**
+
+# Trilby
+
+**Ingeniería abierta para la producción audiovisual sobre Fedora y el ecosistema RPM.**
+
+Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · Guía para agentes IA: [AGENTS.md](AGENTS.md)
+
+---
+
+## Instalación rápida (Fedora / Linux)
+
+**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`; para `trilby audio` se requiere `ffmpeg`.
+
+### Opción 1 — Instalación en una línea con `uv` (recomendada)
+```bash
+uv tool install git+https://github.com/trilby-project/trilby.git
+trilby check
+```
+
+### Opción 2 — Clonando el repositorio
+```bash
+git clone https://github.com/trilby-project/trilby.git
+cd trilby
+pip install --user --no-build-isolation --no-deps -e .
+trilby check
+```
+
+*(También podés probarlo sin instalar nada: `PYTHONPATH=src python3 -m trilby check`).*
+
+---
+
+## Comandos disponibles (`v0.3.0`)
+
+### 1. `trilby check`
+Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
+
+- **Sistema y sesión:** distribución Fedora/RPM, kernel y sesión gráfica (`Wayland` / `X11`).
+- **Audio (PipeWire):** estado de PipeWire, frecuencia de muestreo (48 kHz) y tamaño de buffer (*quantum* / latencia).
+- **GPU y codificación por hardware:** inspección por nodo DRM (`/dev/dri/renderD*` para sistemas multi-GPU), perfiles `VA-API`, `NVENC` y encoders reales en `ffmpeg` cruzados con tu GPU.
+- **Captura de video (V4L2):** cámaras y formatos soportados (`YUYV`, `MJPEG`).
+- **Herramientas y duplicados:** `OBS Studio`, `Kdenlive`, `Podman`, `Tailscale`, `Cockpit`, alertando si existen instalaciones duplicadas RPM + Flatpak.
+- **Broadcast & Ingesta (Hub):** detección de `MediaMTX`, `Datarhei Restreamer` y `SRS` (nativos o en contenedores Podman/Docker).
+- **Automatización & MCP:** `melt` (MLT XML), `Drift`, `Natron`, `HandBrake`, `Node.js/npx` y runtime MCP (`uv` / Python `mcp`).
+
+```bash
+trilby check
+trilby check --json
+```
+
+### 2. `trilby transcribe`
+Transcripción local con marcas de tiempo exactas por palabra mediante `faster-whisper` (`word_timestamps=True`, `vad_filter=True`), en entorno aislado con `uv`.
+
+Preparar el entorno aislado (una sola vez):
+
+```bash
+trilby transcribe --install-env
+```
+
+Transcribir un audio o video (genera automáticamente `.json` y `.ass` en la misma carpeta del video):
+
+```bash
+trilby transcribe "/home/user/Vídeos/video.mp4"
+```
+
+Transcribir y **devolver directamente un nuevo MP4 con los subtítulos `.ass` quemados** en un solo comando (`video_subs.mp4`):
+
+```bash
+trilby transcribe "/home/user/Vídeos/video.mp4" --burn
+```
+
+Regenerar `.ass` al instante a partir de un `.json` ya existente sin volver a correr Whisper:
+
+```bash
+trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
+```
+
+Para subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
+
+### 3. `trilby audio`
+Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~20 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
+
+- **`raw`**: solo DeepFilterNet (limpio, sin EQ ni compresión).
+- **`natural`** *(por defecto)*: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS` (voz limpia y fiel).
+- **`warm`**: cuerpo equilibrado (`+3.5 dB` en 120 Hz, `+1.5 dB` en 220 Hz, `-1.5 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
+- **`radio`**: cuerpo fuerte de locución (`+7 dB` en 120 Hz, `+2.5 dB` en 220 Hz, `-3 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
+- **`compare`**: genera los 4 perfiles sobre el mismo tramo para elegir con el oído.
+
+Instalar DeepFilterNet (una sola vez, ~20 MB):
+
+```bash
+trilby audio --install-env
+```
+
+Uso:
+
+```bash
+# Limpieza con perfil natural por defecto (genera video_natural.mp3)
+trilby audio "/home/user/Vídeos/video.mp4"
+
+# Devolver MP4 listo sin recodificar el video (genera video_natural.mp4)
+trilby audio "/home/user/Vídeos/video.mp4" --keep-video
+
+# Comparar los 4 perfiles en 15 segundos
+trilby audio "/home/user/Vídeos/video.mp4" --tone compare -s 0 -t 15
+```
+
+---
+
+## Licencia
+
+Apache License 2.0 — ver [LICENSE](LICENSE).

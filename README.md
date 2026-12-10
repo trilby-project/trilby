@@ -1,20 +1,24 @@
+> **English** | [Español](README.es.md)
+
 # Trilby
 
-**Ingeniería abierta para la producción audiovisual sobre Fedora y el ecosistema RPM.**
+**Open audiovisual engineering for Fedora and the RPM ecosystem.**
 
-Manifiesto oficial: [docs/MANIFESTO.md](docs/MANIFESTO.md).
+Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
 
-## Instalación rápida (Fedora / Linux)
+---
 
-**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`.
+## Quick Install (Fedora / Linux)
 
-### Opción 1 — Instalación en una línea con `uv` (recomendada)
+**Base requirement:** Python 3.10+ (zero external dependencies for `trilby check`). `trilby transcribe` requires `uv` and `ffmpeg`; `trilby audio` requires `ffmpeg`.
+
+### Option 1 — One-line install with `uv` (recommended)
 ```bash
 uv tool install git+https://github.com/trilby-project/trilby.git
 trilby check
 ```
 
-### Opción 2 — Clonando el repositorio
+### Option 2 — Clone the repository
 ```bash
 git clone https://github.com/trilby-project/trilby.git
 cd trilby
@@ -22,20 +26,22 @@ pip install --user --no-build-isolation --no-deps -e .
 trilby check
 ```
 
-*(También podés probarlo sin instalar nada: `PYTHONPATH=src python3 -m trilby check`).*
+*(You can also run it without installing: `PYTHONPATH=src python3 -m trilby check`.)*
 
-## Comandos disponibles (`v0.3.0`)
+---
+
+## Available Commands (`v0.3.0`)
 
 ### 1. `trilby check`
-Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
+Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
 
-- **Sistema y sesión:** distribución Fedora/RPM, kernel y sesión gráfica (`Wayland` / `X11`).
-- **Audio (PipeWire):** estado de PipeWire, frecuencia de muestreo (48 kHz) y tamaño de buffer (*quantum* / latencia).
-- **GPU y codificación por hardware:** inspección por nodo DRM (`/dev/dri/renderD*` para sistemas multi-GPU), perfiles `VA-API`, `NVENC` y encoders reales en `ffmpeg` cruzados con tu GPU.
-- **Captura de video (V4L2):** cámaras y formatos soportados (`YUYV`, `MJPEG`).
-- **Herramientas y duplicados:** `OBS Studio`, `Kdenlive`, `Podman`, `Tailscale`, `Cockpit`, alertando si existen instalaciones duplicadas RPM + Flatpak.
-- **Broadcast & Ingesta (Hub):** detección de `MediaMTX`, `Datarhei Restreamer` y `SRS` (nativos o en contenedores Podman/Docker).
-- **Automatización & MCP:** `melt` (MLT XML), `Drift`, `Natron`, `HandBrake`, `Node.js/npx` y runtime MCP (`uv` / Python `mcp`).
+- **System & session:** Fedora/RPM distribution, kernel version, and graphical session (`Wayland` / `X11`).
+- **Audio (PipeWire):** active PipeWire status, sample rate (48 kHz), and buffer size (*quantum* / latency in ms).
+- **GPU & hardware encoding:** per-DRM-node inspection (`/dev/dri/renderD*` for multi-GPU workstations), `VA-API` profiles, `NVENC`, and `ffmpeg` encoders cross-referenced against actual silicon capabilities.
+- **Video capture (V4L2):** connected cameras/capture cards and supported formats (`YUYV`, `MJPEG`).
+- **Tools & duplicates:** `OBS Studio`, `Kdenlive`, `Podman`, `Tailscale`, `Cockpit`, flagging duplicate RPM + Flatpak installations.
+- **Broadcast & Ingest (Hub):** detects `MediaMTX`, `Datarhei Restreamer`, and `SRS` (native binaries or Podman/Docker containers).
+- **Automation & MCP:** `melt` (MLT XML), `Drift`, `Natron`, `HandBrake`, `Node.js/npx`, and MCP runtime (`uv` / Python `mcp`).
 
 ```bash
 trilby check
@@ -43,61 +49,64 @@ trilby check --json
 ```
 
 ### 2. `trilby transcribe`
-Transcripción local con marcas de tiempo exactas por palabra mediante `faster-whisper` (`word_timestamps=True`, `vad_filter=True`), con salida en `.srt` y `.json`.
+Local speech transcription with word-level timestamps powered by `faster-whisper` (`word_timestamps=True`, `vad_filter=True`), running in an isolated `uv` environment.
 
-Preparar el entorno aislado (una sola vez, requiere `uv`):
+Install the isolated environment once:
 
 ```bash
 trilby transcribe --install-env
 ```
 
-Transcribir un audio o video (genera automáticamente `.json` y `.ass` en la misma carpeta del video):
+Transcribe an audio or video file (automatically generates `.json` and animated word-highlight `.ass` subtitles alongside the input file):
 
 ```bash
-trilby transcribe "/home/user/Vídeos/video.mp4"
+trilby transcribe "/home/user/Videos/video.mp4"
 ```
 
-Transcribir y **devolver directamente un nuevo MP4 con los subtítulos `.ass` quemados** en un solo comando (`video_subs.mp4`):
+Transcribe and **burn the animated `.ass` subtitles directly into a new MP4** in a single command (`video_subs.mp4`):
 
 ```bash
-trilby transcribe "/home/user/Vídeos/video.mp4" --burn
+trilby transcribe "/home/user/Videos/video.mp4" --burn
 ```
 
-Si pasás un `.json` ya existente, regenera `.ass` al instante sin volver a correr Whisper:
+Regenerate `.ass` subtitles instantly from an existing `.json` without re-running Whisper:
 
 ```bash
-trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
+trilby transcribe "/home/user/Videos/video.json" --max-words 4
 ```
 
-Para generar subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
+Use `--srt`, `--json`, or `--ass` explicitly for static `.srt` subtitles or custom output paths, and `--lang en` / `--model turbo` to switch language or Whisper model.
 
 ### 3. `trilby audio`
-Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~20 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
-- **`raw`**: solo DeepFilterNet (limpio, sin EQ ni compresión).
-- **`natural`** *(por defecto)*: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS` (voz limpia y fiel).
-- **`warm`**: cuerpo equilibrado (`+3.5 dB` en 120 Hz, `+1.5 dB` en 220 Hz, `-1.5 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
-- **`radio`**: cuerpo fuerte de locución (`+7 dB` en 120 Hz, `+2.5 dB` en 220 Hz, `-3 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
-- **`compare`**: genera los 4 perfiles sobre el mismo tramo para elegir con el oído.
+Local voice noise suppression powered by **DeepFilterNet** (standalone native Rust binary, dual MIT/Apache-2.0, ~20 MB, no PyTorch) + FFmpeg broadcast tone presets (`-16 LUFS`):
 
-Instalar DeepFilterNet (una sola vez, ~20 MB):
+- **`raw`**: DeepFilterNet only (clean, no EQ or compression).
+- **`natural`** *(default)*: `highpass 70 Hz` + gentle compression + `loudnorm -16 LUFS`.
+- **`warm`**: balanced warmth (`+3.5 dB` @ 120 Hz, `+1.5 dB` @ 220 Hz, `-1.5 dB` @ 4.5 kHz) + compression + `-16 LUFS`.
+- **`radio`**: strong broadcast body (`+7 dB` @ 120 Hz, `+2.5 dB` @ 220 Hz, `-3 dB` @ 4.5 kHz) + compression + `-16 LUFS`.
+- **`compare`**: generates all 4 tone presets on the same clip for fast A/B/C/D listening.
+
+Install DeepFilterNet once (~20 MB):
 
 ```bash
 trilby audio --install-env
 ```
 
-Uso:
+Usage:
 
 ```bash
-# Limpieza con perfil natural por defecto (genera video_natural.mp3)
-trilby audio "/home/user/Vídeos/video.mp4"
+# Clean audio with the default 'natural' preset (outputs video_natural.mp3)
+trilby audio "/home/user/Videos/video.mp4"
 
-# Perfil radio y devolver MP4 listo (genera video_radio.mp4)
-trilby audio "/home/user/Vídeos/video.mp4" --tone radio --keep-video
+# Clean audio and remux back into an MP4 without re-encoding video (outputs video_natural.mp4)
+trilby audio "/home/user/Videos/video.mp4" --keep-video
 
-# Comparar los 4 perfiles en 15 segundos (genera _raw, _natural, _warm y _radio)
-trilby audio "/home/user/Vídeos/video.mp4" --tone compare -s 0 -t 15
+# Compare all 4 tone presets on the first 15 seconds
+trilby audio "/home/user/Videos/video.mp4" --tone compare -s 0 -t 15
 ```
 
-## Licencia
+---
 
-Apache License 2.0.
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
