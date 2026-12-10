@@ -39,7 +39,7 @@ def _print_report(results: list[CheckResult]) -> None:
     dim = _COLORS["DIM"] if color else ""
     reset = _COLORS["RESET"] if color else ""
 
-    print(f"{bold}Trilby Check v{__version__}{reset} — Diagnóstico de producción audiovisual")
+    print(f"{bold}Trilby Check v{__version__}{reset} — Audiovisual & broadcast diagnostics")
     print("=" * 68)
 
     current_cat = None
@@ -59,7 +59,7 @@ def _print_report(results: list[CheckResult]) -> None:
 
     print("\n" + "=" * 68)
     print(
-        f"Resumen: {counts['OK']} OK · {counts['WARN']} WARN · "
+        f"Summary: {counts['OK']} OK · {counts['WARN']} WARN · "
         f"{counts['FAIL']} FAIL · {counts['INFO']} INFO"
     )
 
@@ -67,7 +67,7 @@ def _print_report(results: list[CheckResult]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="trilby",
-        description="Trilby — Ingeniería abierta para la producción audiovisual.",
+        description="Trilby — Open audiovisual engineering CLI for Fedora and the RPM ecosystem.",
     )
     parser.add_argument(
         "--version", action="version", version=f"trilby {__version__}"
@@ -78,129 +78,129 @@ def main(argv: list[str] | None = None) -> int:
     # trilby check
     check_parser = subparsers.add_parser(
         "check",
-        help="Audita el sistema (solo lectura) para producción audiovisual y broadcast.",
+        help="Run read-only system diagnostics for audiovisual production and broadcast.",
     )
     check_parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
-        help="Imprime el diagnóstico en formato JSON estructurado.",
+        help="Output diagnostics as structured JSON.",
     )
 
     # trilby transcribe
     tr_parser = subparsers.add_parser(
         "transcribe",
-        help="Transcribe audio/video localmente con timestamps exactos por palabra (faster-whisper).",
+        help="Transcribe audio/video locally with word-level timestamps and animated .ass subtitles (faster-whisper).",
     )
     tr_parser.add_argument(
         "input",
         nargs="?",
-        help="Ruta al archivo de audio o video",
+        help="Path to input audio/video file (or an existing Trilby .json to regenerate .ass/.srt).",
     )
     tr_parser.add_argument(
         "--lang",
         default="es",
-        help="Idioma (por defecto: es)",
+        help="Spoken language ISO code, e.g. es, en, pt (default: es).",
     )
     tr_parser.add_argument(
         "--model",
         default="small",
-        help="Modelo Whisper: tiny, base, small, medium, large-v3 (por defecto: small)",
+        help="Whisper model: tiny, base, small, medium, turbo, large-v3 (default: small).",
     )
     tr_parser.add_argument(
         "--device",
         default="cpu",
-        help="Dispositivo de inferencia: cpu, cuda, auto (por defecto: cpu)",
+        help="Inference device: cpu, cuda, auto (default: cpu).",
     )
     tr_parser.add_argument(
         "--compute-type",
         default="int8",
         dest="compute_type",
-        help="Precisión de cómputo: int8, float16, float32 (por defecto: int8)",
+        help="Compute precision: int8, float16, float32 (default: int8).",
     )
     tr_parser.add_argument(
         "--srt",
-        help="Ruta opcional para guardar subtítulos estáticos .srt",
+        help="Optional output path for static .srt subtitles.",
     )
     tr_parser.add_argument(
         "--json",
         dest="json_out",
-        help="Ruta opcional para guardar JSON con timestamps por palabra",
+        help="Optional output path for word-level timestamp JSON.",
     )
     tr_parser.add_argument(
         "--ass",
-        help="Ruta opcional para guardar subtítulos animados con resaltado por palabra (.ass)",
+        help="Optional output path for animated word-highlight .ass subtitles.",
     )
     tr_parser.add_argument(
         "--max-words",
         type=int,
         default=5,
         dest="max_words",
-        help="Máximo de palabras por bloque en .ass (por defecto: 5)",
+        help="Maximum words per subtitle block in .ass (default: 5).",
     )
     tr_parser.add_argument(
         "--burn",
         nargs="?",
         const="__AUTO__",
         default=None,
-        metavar="VIDEO_SALIDA",
-        help="Quema los subtítulos .ass en un nuevo MP4 en un solo paso (por defecto: <video>_subs.mp4)",
+        metavar="OUTPUT_VIDEO",
+        help="Burn .ass subtitles into a new MP4 in one step (default: <video>_subs.mp4).",
     )
     tr_parser.add_argument(
         "--install-env",
         action="store_true",
-        help="Instala el entorno aislado de faster-whisper (uv + Python 3.12 + av<17)",
+        help="Install isolated faster-whisper runtime (uv + Python 3.12 + av<17).",
     )
 
     # trilby audio
     aud_parser = subparsers.add_parser(
         "audio",
-        help="Limpia ruido de voz localmente (DeepFilterNet) con perfiles de tono en FFmpeg.",
+        help="Clean voice noise locally (DeepFilterNet) with FFmpeg broadcast tone presets.",
     )
     aud_parser.add_argument(
         "input",
         nargs="?",
-        help="Ruta al archivo de audio o video",
+        help="Path to input audio or video file.",
     )
     aud_parser.add_argument(
         "--tone",
         choices=("raw", "natural", "warm", "radio", "compare"),
         default="natural",
-        help="Perfil de tono: raw, natural (defecto), warm, radio o compare (genera los 4)",
+        help="Tone preset: raw, natural (default), warm, radio, or compare (renders all 4).",
     )
     aud_parser.add_argument(
         "-o",
         "--output",
-        help="Ruta de salida opcional (por defecto: <archivo>_<tone>.mp3 o .mp4 con --keep-video)",
+        help="Optional output path (default: <input>_<tone>.mp3, or .mp4 with --keep-video).",
     )
     aud_parser.add_argument(
         "-s",
         "--start",
-        help="Segundo de inicio para recortar un tramo (ej: 0 o 12.5)",
+        help="Optional start offset in seconds (e.g. 0 or 12.5).",
     )
     aud_parser.add_argument(
         "-t",
         "--duration",
-        help="Duración en segundos del tramo a procesar (ej: 15)",
+        help="Optional clip duration in seconds (e.g. 15).",
     )
     aud_parser.add_argument(
         "--atten",
         type=int,
         default=85,
         dest="atten_lim",
-        help="Límite de atenuación de ruido de DeepFilterNet en dB (por defecto: 85)",
+        help="DeepFilterNet maximum noise attenuation limit in dB (default: 85).",
     )
     aud_parser.add_argument(
         "--keep-video",
         action="store_true",
         dest="keep_video",
-        help="Si la entrada es video, devuelve un MP4 con el audio limpio",
+        help="For video inputs, remux cleaned audio back into an MP4.",
     )
     aud_parser.add_argument(
         "--install-env",
         action="store_true",
         dest="install_audio",
-        help="Descarga el binario nativo DeepFilterNet (Linux x86_64, ~20 MB)",
+        help="Download standalone DeepFilterNet native binary (Linux x86_64, ~20 MB).",
     )
 
     args = parser.parse_args(argv)
@@ -223,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.install_env:
             return install_transcribe_env()
         if not args.input:
-            tr_parser.error("Debés indicar un archivo de entrada o usar --install-env.")
+            tr_parser.error("Provide an input file or use --install-env.")
         return run_transcribe(
             input_file=args.input,
             lang=args.lang,
@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.install_audio:
             return install_audio_env()
         if not args.input:
-            aud_parser.error("Debés indicar un archivo de entrada o usar --install-env.")
+            aud_parser.error("Provide an input file or use --install-env.")
         return run_audio(
             input_file=args.input,
             tone=args.tone,
