@@ -26,7 +26,8 @@ trilby/
 │   ├── transcribe.py        # Transcription + .ass/.srt subtitles + --burn
 │   ├── audio.py             # Voice cleanup + FFmpeg tone presets (`trilby audio`)
 │   ├── extract.py           # Audio track extraction (`trilby extract`)
-│   └── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
+│   ├── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
+│   └── mcp.py               # Zero-dependency MCP server over stdio (`trilby mcp`)
 ├── pyproject.toml
 ├── README.md                # English README
 ├── README.es.md             # Spanish README
@@ -94,6 +95,13 @@ Manages the real-time `Trilby Clean Mic` PipeWire virtual source using DeepFilte
 trilby mic on [--atten 85]
 trilby mic status
 trilby mic off
+```
+
+### `trilby mcp`
+Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, and `trilby_mic_status` to any MCP client.
+
+```bash
+trilby mcp
 ```
 
 ---

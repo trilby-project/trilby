@@ -1,0 +1,300 @@
+"""Zero-dependency MCP (Model Context Protocol) server over stdio for Trilby.
+
+Implements JSON-RPC 2.0 over stdin/stdout (newline-delimited JSON) exposing
+Trilby's audiovisual tools to any MCP-compatible AI agent (Antigravity, Claude,
+Codex/ChatGPT, OpenCode, Cursor, etc.).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+from typing import Any
+
+from trilby import __version__
+from trilby.audio import run_audio
+from trilby.check import run_check
+from trilby.extract import run_extract
+from trilby.mic import mic_status
+from trilby.transcribe import run_transcribe
+
+PROTOCOL_VERSION = "2024-11-05"
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "trilby_check",
+        "description": (
+            "Run read-only audiovisual and broadcast diagnostics on this Linux host "
+            "(Fedora/RPM, Wayland, PipeWire rate/quantum, per-DRM-node VA-API GPU encoding, "
+            "FFmpeg encoders, V4L2 cameras, RPM/Flatpak duplicates, MediaMTX/Restreamer/SRS, "
+            "Drift/MLT/MCP runtime). Returns structured JSON."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_transcribe",
+        "description": (
+            "Transcribe an audio or video file locally using faster-whisper with word-level "
+            "timestamps. By default writes <input>.json and animated word-highlight <input>.ass "
+            "(5 words/block) alongside the input file. Passing an existing .json regenerates .ass "
+            "instantly without re-running Whisper. Always ask user confirmation before setting burn=true."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_file": {"type": "string", "description": "Absolute path to audio/video file or existing .json."},
+                "lang": {"type": "string", "default": "es", "description": "ISO language code (es, en, pt, etc.)."},
+                "model": {
+                    "type": "string",
+                    "default": "small",
+                    "description": "Whisper model: tiny, base, small, medium, turbo, large-v3.",
+                },
+                "max_words": {"type": "integer", "default": 5, "description": "Max words per block in .ass."},
+                "srt_path": {"type": "string", "description": "Optional path to also write static .srt subtitles."},
+                "burn": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, burn .ass subtitles into <video>_subs.mp4. Require user confirmation first.",
+                },
+            },
+            "required": ["input_file"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_audio",
+        "description": (
+            "Clean voice background noise locally using DeepFilterNet (native Rust binary) and "
+            "apply an FFmpeg broadcast tone preset ('raw', 'natural' default, 'warm', 'radio', or "
+            "'compare' to render all 4). Outputs alongside input file unless output_path is set."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_file": {"type": "string", "description": "Absolute path to audio or video file."},
+                "tone": {
+                    "type": "string",
+                    "enum": ["raw", "natural", "warm", "radio", "compare"],
+                    "default": "natural",
+                    "description": "Tone preset to apply.",
+                },
+                "output_path": {"type": "string", "description": "Optional custom output file path."},
+                "start": {"type": "string", "description": "Optional start offset in seconds (e.g. '0')."},
+                "duration": {"type": "string", "description": "Optional clip duration in seconds (e.g. '15')."},
+                "atten_lim": {"type": "integer", "default": 85, "description": "DeepFilterNet attenuation limit in dB."},
+                "keep_video": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "For video inputs, remux cleaned audio back into an MP4.",
+                },
+            },
+            "required": ["input_file"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_extract",
+        "description": (
+            "Extract a clean 48 kHz audio track from any video file into wav, mp3, opus, or flac."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_file": {"type": "string", "description": "Absolute path to input video file."},
+                "format": {
+                    "type": "string",
+                    "enum": ["wav", "mp3", "opus", "flac"],
+                    "default": "wav",
+                    "description": "Output audio format.",
+                },
+                "output_path": {"type": "string", "description": "Optional custom output path."},
+                "start": {"type": "string", "description": "Optional start offset in seconds."},
+                "duration": {"type": "string", "description": "Optional clip duration in seconds."},
+                "mono": {"type": "boolean", "default": False, "description": "Downmix audio to mono."},
+            },
+            "required": ["input_file"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_mic_status",
+        "description": (
+            "Check installation and live PipeWire status of the 'Trilby Clean Mic' virtual microphone."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _capture_call(fn, *args: Any, **kwargs: Any) -> tuple[int, str]:
+    """Run a Trilby command while capturing stdout/stderr so MCP stdio stays clean."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        rc = fn(*args, **kwargs)
+    return int(rc), buf.getvalue().strip()
+
+
+def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if name == "trilby_check":
+        results = run_check()
+        payload = {
+            "version": __version__,
+            "checks": [r.to_dict() for r in results],
+        }
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+            "isError": False,
+        }
+
+    if name == "trilby_transcribe":
+        input_file = str(arguments["input_file"])
+        burn_flag = "__AUTO__" if arguments.get("burn") else None
+        rc, output = _capture_call(
+            run_transcribe,
+            input_file=input_file,
+            lang=str(arguments.get("lang", "es")),
+            model=str(arguments.get("model", "small")),
+            srt_path=arguments.get("srt_path"),
+            max_words=int(arguments.get("max_words", 5)),
+            burn=burn_flag,
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_audio":
+        rc, output = _capture_call(
+            run_audio,
+            input_file=str(arguments["input_file"]),
+            tone=str(arguments.get("tone", "natural")),
+            output_path=arguments.get("output_path"),
+            start=arguments.get("start"),
+            duration=arguments.get("duration"),
+            atten_lim=int(arguments.get("atten_lim", 85)),
+            keep_video=bool(arguments.get("keep_video", False)),
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_extract":
+        rc, output = _capture_call(
+            run_extract,
+            input_file=str(arguments["input_file"]),
+            fmt=str(arguments.get("format", "wav")),
+            output_path=arguments.get("output_path"),
+            start=arguments.get("start"),
+            duration=arguments.get("duration"),
+            mono=bool(arguments.get("mono", False)),
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_mic_status":
+        rc, output = _capture_call(mic_status)
+        return {
+            "content": [{"type": "text", "text": output or "OK"}],
+            "isError": rc != 0,
+        }
+
+    return {
+        "content": [{"type": "text", "text": f"Unknown tool: {name}"}],
+        "isError": True,
+    }
+
+
+def _handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
+    req_id = msg.get("id")
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+
+    # JSON-RPC notifications have no 'id' and expect no response
+    if method.startswith("notifications/"):
+        return None
+
+    if method == "initialize":
+        client_version = params.get("protocolVersion") or PROTOCOL_VERSION
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": client_version,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "trilby", "version": __version__},
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        arguments = params.get("arguments") or {}
+        try:
+            result = _execute_tool(tool_name, arguments)
+            return {"jsonrpc": "2.0", "id": req_id, "result": result}
+        except KeyError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": f"Missing required parameter: {exc}"},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32603, "message": str(exc)},
+            }
+
+    if req_id is None:
+        return None
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+def serve_stdio() -> int:
+    """Run the MCP JSON-RPC 2.0 server over stdin/stdout."""
+    out_stream = sys.stdout
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError as exc:
+            err = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            out_stream.write(json.dumps(err, ensure_ascii=False) + "\n")
+            out_stream.flush()
+            continue
+
+        response = _handle_request(msg)
+        if response is not None:
+            out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+            out_stream.flush()
+
+    return 0

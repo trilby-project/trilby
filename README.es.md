@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.4.0`)
+## Comandos disponibles (`v0.5.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -128,6 +128,22 @@ trilby mic status
 
 # Desactivar y limpiar la configuración de PipeWire
 trilby mic off
+```
+
+### 6. `trilby mcp`
+Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+
+Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "trilby": {
+      "command": "trilby",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ---

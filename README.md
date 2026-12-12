@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.4.0`)
+## Available Commands (`v0.5.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -128,6 +128,22 @@ trilby mic status
 
 # Disable and remove the PipeWire filter cleanly
 trilby mic off
+```
+
+### 6. `trilby mcp`
+Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing Trilby's tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+
+Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "trilby": {
+      "command": "trilby",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ---

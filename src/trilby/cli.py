@@ -10,6 +10,7 @@ from trilby import __version__
 from trilby.audio import install_audio_env, run_audio
 from trilby.check import CheckResult, run_check
 from trilby.extract import run_extract
+from trilby.mcp import serve_stdio
 from trilby.mic import install_mic_plugin, mic_off, mic_on, mic_status
 from trilby.transcribe import install_transcribe_env, run_transcribe
 
@@ -261,6 +262,12 @@ def main(argv: list[str] | None = None) -> int:
         help="DeepFilterNet maximum attenuation limit in dB for 'on' (default: 85).",
     )
 
+    # trilby mcp
+    subparsers.add_parser(
+        "mcp",
+        help="Start the zero-dependency MCP (Model Context Protocol) server over stdio for AI agents.",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -328,5 +335,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "off":
             return mic_off()
         return mic_status()
+
+    if args.command == "mcp":
+        return serve_stdio()
 
     return 0
