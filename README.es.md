@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.5.0`)
+## Comandos disponibles (`v0.6.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -144,6 +144,29 @@ Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `clau
     }
   }
 }
+```
+
+### 7. `trilby hub`
+Controlador portable de ingesta broadcast y estudio sobre **MediaMTX** (MIT). Despliega MediaMTX mediante **Podman** *rootless* (Linux) o binario nativo (Linux / FreeBSD), gestiona grabación nativa **`fMP4`** resistente a cortes vía API REST local (`127.0.0.1:9997`) y levanta un panel web de estudio sin dependencias externas (`http://127.0.0.1:8765`).
+
+```bash
+# Generar mediamtx.yml y levantar MediaMTX (Podman rootless o binario nativo)
+trilby hub up
+
+# Mostrar URLs listas para copiar (SRT, RTSP para OBS, RTMP y WebRTC en LAN + Tailscale)
+trilby hub urls cam1
+
+# Ver streams activos y estado de grabación
+trilby hub status
+
+# Activar/desactivar grabación nativa fMP4 sobre un stream en vivo
+trilby hub record cam1 on
+
+# Abrir el panel web de estudio (http://127.0.0.1:8765)
+trilby hub ui
+
+# Apagar MediaMTX limpiamente
+trilby hub stop
 ```
 
 ---

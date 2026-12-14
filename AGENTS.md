@@ -27,7 +27,8 @@ trilby/
 │   ├── audio.py             # Voice cleanup + FFmpeg tone presets (`trilby audio`)
 │   ├── extract.py           # Audio track extraction (`trilby extract`)
 │   ├── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
-│   └── mcp.py               # Zero-dependency MCP server over stdio (`trilby mcp`)
+│   ├── mcp.py               # Zero-dependency MCP server over stdio (`trilby mcp`)
+│   └── hub.py               # MediaMTX broadcast ingest & web UI (`trilby hub`)
 ├── pyproject.toml
 ├── README.md                # English README
 ├── README.es.md             # Spanish README
@@ -98,10 +99,22 @@ trilby mic off
 ```
 
 ### `trilby mcp`
-Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, and `trilby_mic_status` to any MCP client.
+Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, and `trilby_hub_record` to any MCP client.
 
 ```bash
 trilby mcp
+```
+
+### `trilby hub`
+Portable broadcast ingest controller and local studio web UI over MediaMTX (`127.0.0.1:9997` REST API, `Podman` rootless or native binary, native `fMP4` segmented recording).
+
+```bash
+trilby hub up [--runtime auto|podman|native] [--segment 10m]
+trilby hub status [--json]
+trilby hub urls [cam1]
+trilby hub record <stream> on|off
+trilby hub ui [--port 8765]
+trilby hub stop
 ```
 
 ---

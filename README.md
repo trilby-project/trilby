@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.5.0`)
+## Available Commands (`v0.6.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -144,6 +144,29 @@ Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or
     }
   }
 }
+```
+
+### 7. `trilby hub`
+Portable broadcast ingest & studio controller built on **MediaMTX** (MIT). Launches MediaMTX via rootless **Podman** (Linux) or native binary (Linux / FreeBSD), controls native crash-resilient **`fMP4`** recording over MediaMTX's local REST API (`127.0.0.1:9997`), and serves a zero-dependency studio web UI (`http://127.0.0.1:8765`).
+
+```bash
+# Generate mediamtx.yml and start MediaMTX (rootless Podman or native binary)
+trilby hub up
+
+# Print ready-to-copy SRT, RTSP, RTMP, and WebRTC URLs (LAN + Tailscale)
+trilby hub urls cam1
+
+# Check active streams and recording status
+trilby hub status
+
+# Toggle native fMP4 recording on a live stream
+trilby hub record cam1 on
+
+# Start the local studio web UI (http://127.0.0.1:8765)
+trilby hub ui
+
+# Stop MediaMTX cleanly
+trilby hub stop
 ```
 
 ---

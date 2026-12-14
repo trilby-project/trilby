@@ -10,6 +10,7 @@ from trilby import __version__
 from trilby.audio import install_audio_env, run_audio
 from trilby.check import CheckResult, run_check
 from trilby.extract import run_extract
+from trilby.hub import hub_record, hub_status, hub_stop, hub_ui, hub_up, hub_urls
 from trilby.mcp import serve_stdio
 from trilby.mic import install_mic_plugin, mic_off, mic_on, mic_status
 from trilby.transcribe import install_transcribe_env, run_transcribe
@@ -268,6 +269,47 @@ def main(argv: list[str] | None = None) -> int:
         help="Start the zero-dependency MCP (Model Context Protocol) server over stdio for AI agents.",
     )
 
+    # trilby hub
+    hub_parser = subparsers.add_parser(
+        "hub",
+        help="Manage Trilby Hub broadcast ingest & native fMP4 recording over MediaMTX.",
+    )
+    hub_sub = hub_parser.add_subparsers(dest="hub_action", required=True)
+
+    hub_up_p = hub_sub.add_parser("up", help="Generate mediamtx.yml and start MediaMTX.")
+    hub_up_p.add_argument(
+        "--runtime",
+        choices=("auto", "podman", "native"),
+        default="auto",
+        help="Execution backend: auto (default), podman (Linux rootless), or native (Linux/FreeBSD binary).",
+    )
+    hub_up_p.add_argument(
+        "--recordings-dir",
+        dest="recordings_dir",
+        help="Directory for native fMP4 recordings (default: ~/Vídeos/TrilbyHub or ~/Videos/TrilbyHub).",
+    )
+    hub_up_p.add_argument(
+        "--segment",
+        default="10m",
+        help="fMP4 recording segment duration (default: 10m).",
+    )
+
+    hub_st_p = hub_sub.add_parser("status", help="Show MediaMTX API status and active streams.")
+    hub_st_p.add_argument("--json", action="store_true", dest="hub_json", help="Output status as JSON.")
+
+    hub_urls_p = hub_sub.add_parser("urls", help="Print ready-to-copy SRT, RTSP, RTMP and WebRTC URLs.")
+    hub_urls_p.add_argument("stream", nargs="?", default="cam1", help="Stream name (default: cam1).")
+
+    hub_rec_p = hub_sub.add_parser("record", help="Toggle native fMP4 recording on a stream via API :9997.")
+    hub_rec_p.add_argument("stream", help="Stream path name (e.g. cam1, vivo).")
+    hub_rec_p.add_argument("state", choices=("on", "off"), help="Turn recording on or off.")
+
+    hub_ui_p = hub_sub.add_parser("ui", help="Start the local Trilby Hub studio web UI.")
+    hub_ui_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    hub_ui_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
+
+    hub_sub.add_parser("stop", help="Stop MediaMTX cleanly.")
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -338,5 +380,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "mcp":
         return serve_stdio()
+
+    if args.command == "hub":
+        if args.hub_action == "up":
+            return hub_up(
+                runtime=args.runtime,
+                recordings_dir=args.recordings_dir,
+                segment_duration=args.segment,
+            )
+        if args.hub_action == "status":
+            return hub_status(as_json=args.hub_json)
+        if args.hub_action == "urls":
+            return hub_urls(args.stream)
+        if args.hub_action == "record":
+            return hub_record(args.stream, args.state)
+        if args.hub_action == "ui":
+            return hub_ui(host=args.host, port=args.port)
+        if args.hub_action == "stop":
+            return hub_stop()
 
     return 0

@@ -17,6 +17,7 @@ from trilby import __version__
 from trilby.audio import run_audio
 from trilby.check import run_check
 from trilby.extract import run_extract
+from trilby.hub import get_hub_status_data, hub_record
 from trilby.mic import mic_status
 from trilby.transcribe import run_transcribe
 
@@ -133,6 +134,33 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "trilby_hub_status",
+        "description": (
+            "Query Trilby Hub (MediaMTX REST API :9997) and return JSON with online state, "
+            "LAN/Tailscale IPs, active streams (LIVE/IDLE), protocols, received bytes, readers, and recording state."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_hub_record",
+        "description": (
+            "Toggle native fMP4 recording on or off for a MediaMTX stream path via REST API :9997."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "stream": {"type": "string", "description": "Stream path name (e.g. 'cam1', 'vivo')."},
+                "enabled": {"type": "boolean", "description": "True to start recording, false to stop."},
+            },
+            "required": ["stream", "enabled"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -208,6 +236,24 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         rc, output = _capture_call(mic_status)
         return {
             "content": [{"type": "text", "text": output or "OK"}],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_hub_status":
+        data = get_hub_status_data()
+        return {
+            "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
+            "isError": not data.get("online", False),
+        }
+
+    if name == "trilby_hub_record":
+        rc, output = _capture_call(
+            hub_record,
+            str(arguments["stream"]),
+            "on" if arguments["enabled"] else "off",
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
             "isError": rc != 0,
         }
 
