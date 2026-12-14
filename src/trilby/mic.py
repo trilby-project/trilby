@@ -60,12 +60,14 @@ def _render_pipewire_conf(plugin_path: Path, atten_lim: int) -> str:
         "      audio.rate     = 48000\n"
         "      audio.position = [ MONO ]\n"
         "      capture.props  = {\n"
-        '        node.name    = "trilby_clean_mic_in"\n'
-        "        node.passive = true\n"
+        '        node.name        = "trilby_clean_mic_in"\n'
+        f'        node.description = "{NODE_DESCRIPTION} (Input)"\n'
+        "        node.passive     = true\n"
         "      }\n"
         "      playback.props = {\n"
-        '        node.name    = "trilby_clean_mic"\n'
-        "        media.class  = Audio/Source\n"
+        '        node.name        = "trilby_clean_mic"\n'
+        f'        node.description = "{NODE_DESCRIPTION}"\n'
+        "        media.class      = Audio/Source\n"
         "      }\n"
         "    }\n"
         "  }\n"
@@ -96,7 +98,7 @@ def _restart_pipewire() -> bool:
     if not shutil.which("systemctl"):
         return False
     res = subprocess.run(
-        ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse"],
+        ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"],
         capture_output=True,
         text=True,
         check=False,
