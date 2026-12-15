@@ -67,7 +67,11 @@ def _render_mediamtx_yml(record_base: str, segment_duration: str = "10m") -> str
         "srtAddress: :8890\n"
         "webrtc: yes\n"
         "webrtcAddress: :8889\n"
-        "hls: no\n"
+        "webrtcLocalUDPAddress: :8189\n"
+        "webrtcLocalTCPAddress: :8189\n"
+        "hls: yes\n"
+        "hlsAddress: :8888\n"
+        "hlsVariant: lowLatency\n"
         "\n"
         "pathDefaults:\n"
         "  record: no\n"
@@ -524,7 +528,9 @@ async function toggleRec(name, currentlyOn) {
 
 function openPreview() {
   const cam = (document.getElementById("camName").value || "cam1").trim();
-  const host = (lastStatus && lastStatus.lan_ip) ? lastStatus.lan_ip : "127.0.0.1";
+  const host = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+    ? "127.0.0.1"
+    : ((lastStatus && lastStatus.lan_ip) ? lastStatus.lan_ip : "127.0.0.1");
   window.open(`http://${host}:8889/${encodeURIComponent(cam)}`, "_blank");
 }
 
@@ -588,14 +594,18 @@ async function pollStatus() {
             const recBtn = p.recording
               ? `<button class="rec-on" onclick='toggleRec(${JSON.stringify(p.name)}, true)'>STOP REC</button>`
               : `<button onclick='toggleRec(${JSON.stringify(p.name)}, false)'>REC (fMP4)</button>`;
-            const prevUrl = `http://${data.lan_ip}:8889/${encodeURIComponent(p.name)}`;
+            const prevHost = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+              ? "127.0.0.1"
+              : data.lan_ip;
+            const prevUrl = `http://${prevHost}:8889/${encodeURIComponent(p.name)}`;
+            const hlsUrl = `http://${prevHost}:8888/${encodeURIComponent(p.name)}`;
             return `<tr>
               <td><strong>${p.name}</strong></td>
               <td><span class="badge"><span class="dot ${p.recording ? 'rec' : (p.ready ? 'on' : '')}"></span>${p.recording ? 'REC' : (p.ready ? 'LIVE' : 'IDLE')}</span></td>
               <td>${p.source_type}</td>
               <td>${mb} MB</td>
               <td>${p.readers_count}</td>
-              <td style="display:flex;gap:6px;">${recBtn}<button onclick="window.open('${prevUrl}','_blank')">Preview</button></td>
+              <td style="display:flex;gap:6px;">${recBtn}<button onclick="window.open('${prevUrl}','_blank')">WebRTC</button><button onclick="window.open('${hlsUrl}','_blank')">HLS</button></td>
             </tr>`;
           }).join("")}
         </tbody>
