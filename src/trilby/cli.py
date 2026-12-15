@@ -9,6 +9,7 @@ import sys
 from trilby import __version__
 from trilby.audio import install_audio_env, run_audio
 from trilby.check import CheckResult, run_check
+from trilby.clip import run_clip
 from trilby.extract import run_extract
 from trilby.hub import hub_record, hub_status, hub_stop, hub_ui, hub_up, hub_urls
 from trilby.mcp import serve_stdio
@@ -316,6 +317,53 @@ def main(argv: list[str] | None = None) -> int:
 
     hub_sub.add_parser("stop", help="Stop MediaMTX cleanly.")
 
+    # trilby clip
+    clip_parser = subparsers.add_parser(
+        "clip",
+        help="Cut a segment and export a 1080x1920 (9:16) vertical clip for Shorts, Reels, and TikTok.",
+    )
+    clip_parser.add_argument("input", help="Path to input video file.")
+    clip_parser.add_argument("-s", "--start", help="Start offset in seconds (e.g. 120 or 01:30).")
+    clip_parser.add_argument("-t", "--duration", help="Clip duration in seconds (e.g. 35).")
+    clip_parser.add_argument(
+        "--layout",
+        choices=("crop", "blur"),
+        default="crop",
+        help="Vertical framing: 'crop' (center fill, default) or 'blur' (full 16:9 centered over blurred background).",
+    )
+    clip_parser.add_argument(
+        "-o",
+        "--output",
+        help="Optional output path (default: <input>_clip_<start>s.mp4 alongside input).",
+    )
+    clip_parser.add_argument(
+        "--subs",
+        action="store_true",
+        help="Transcribe segment and burn vertical safe-zone animated .ass subtitles.",
+    )
+    clip_parser.add_argument("--lang", default="es", help="Language ISO code for --subs (default: es).")
+    clip_parser.add_argument("--model", default="small", help="Whisper model for --subs (default: small).")
+    clip_parser.add_argument(
+        "--max-words",
+        type=int,
+        default=3,
+        dest="max_words",
+        help="Max words per subtitle block when using --subs (default: 3).",
+    )
+    clip_parser.add_argument(
+        "--clean-audio",
+        action="store_true",
+        dest="clean_audio",
+        help="Clean clip audio with DeepFilterNet before rendering.",
+    )
+    clip_parser.add_argument(
+        "--audio-tone",
+        choices=("raw", "natural", "warm", "radio"),
+        default="natural",
+        dest="audio_tone",
+        help="Tone preset for --clean-audio (default: natural).",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -404,5 +452,20 @@ def main(argv: list[str] | None = None) -> int:
             return hub_ui(host=args.host, port=args.port)
         if args.hub_action == "stop":
             return hub_stop()
+
+    if args.command == "clip":
+        return run_clip(
+            input_file=args.input,
+            start=args.start,
+            duration=args.duration,
+            layout=args.layout,
+            output_path=args.output,
+            subs=args.subs,
+            lang=args.lang,
+            model=args.model,
+            max_words=args.max_words,
+            clean_audio=args.clean_audio,
+            audio_tone=args.audio_tone,
+        )
 
     return 0

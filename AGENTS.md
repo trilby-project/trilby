@@ -28,7 +28,8 @@ trilby/
 │   ├── extract.py           # Audio track extraction (`trilby extract`)
 │   ├── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
 │   ├── mcp.py               # Zero-dependency MCP server over stdio (`trilby mcp`)
-│   └── hub.py               # MediaMTX broadcast ingest & web UI (`trilby hub`)
+│   ├── hub.py               # MediaMTX broadcast ingest & web UI (`trilby hub`)
+│   └── clip.py              # Vertical 9:16 Shorts/Reels clip generator (`trilby clip`)
 ├── pyproject.toml
 ├── README.md                # English README
 ├── README.es.md             # Spanish README
@@ -99,7 +100,7 @@ trilby mic off
 ```
 
 ### `trilby mcp`
-Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, and `trilby_hub_record` to any MCP client.
+Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, and `trilby_clip` to any MCP client.
 
 ```bash
 trilby mcp
@@ -115,6 +116,13 @@ trilby hub urls [cam1]
 trilby hub record <stream> on|off
 trilby hub ui [--port 8765]
 trilby hub stop
+```
+
+### `trilby clip`
+Cuts a segment and renders a `1080x1920` (9:16) vertical MP4 (`crop` or `blur` layout) with optional DeepFilterNet audio cleanup (`--clean-audio`) and vertical safe-zone animated `.ass` subtitles (`--subs`).
+
+```bash
+trilby clip "/home/user/Videos/video.mp4" -s 120 -t 35 --layout blur --clean-audio --subs
 ```
 
 ---

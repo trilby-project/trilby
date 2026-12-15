@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.6.0`)
+## Available Commands (`v0.7.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -170,6 +170,22 @@ trilby hub ui
 
 # Stop MediaMTX cleanly
 trilby hub stop
+```
+
+### 8. `trilby clip`
+Cut a segment and export a **1080x1920 (`9:16`)** vertical MP4 ready for YouTube Shorts, Instagram Reels, and TikTok in a single video encode pass:
+
+- **`--layout crop`** *(default)*: center-crops `16:9` to fill `1080x1920`.
+- **`--layout blur`**: keeps the full `16:9` frame centered over a blurred background (ideal for slides, screen recordings, or charts).
+- **`--subs`**: transcribes the clip and burns vertical safe-zone animated `.ass` subtitles (3 words/block).
+- **`--clean-audio`**: cleans voice noise via DeepFilterNet before rendering.
+
+```bash
+# Center-cropped 35s vertical clip starting at 120s
+trilby clip "/home/user/Videos/video.mp4" -s 120 -t 35
+
+# Blurred full-frame vertical clip with cleaned audio and animated vertical subtitles
+trilby clip "/home/user/Videos/video.mp4" -s 120 -t 35 --layout blur --clean-audio --subs
 ```
 
 ---

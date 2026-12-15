@@ -76,20 +76,24 @@ def build_srt(segments: list[dict[str, Any]]) -> str:
 def build_ass(
     segments: list[dict[str, Any]],
     max_words: int = 5,
+    play_res: tuple[int, int] = (1920, 1080),
+    font_size: int = 64,
+    margin_v: int = 75,
 ) -> str:
     """Build animated word-highlight .ass subtitles from word-timestamped segments."""
+    res_x, res_y = play_res
     header = "\n".join([
         "[Script Info]",
         "Title: Trilby Dynamic Subtitles",
         "ScriptType: v4.00+",
-        "PlayResX: 1920",
-        "PlayResY: 1080",
+        f"PlayResX: {res_x}",
+        f"PlayResY: {res_y}",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Default,DejaVu Sans,64,&H00FFFFFF,&H0000D7FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,80,80,75,1",
+        f"Style: Default,DejaVu Sans,{font_size},&H00FFFFFF,&H0000D7FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,60,60,{margin_v},1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

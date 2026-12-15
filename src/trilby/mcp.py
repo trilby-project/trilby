@@ -16,6 +16,7 @@ from typing import Any
 from trilby import __version__
 from trilby.audio import run_audio
 from trilby.check import run_check
+from trilby.clip import run_clip
 from trilby.extract import run_extract
 from trilby.hub import get_hub_status_data, hub_record
 from trilby.mic import mic_status
@@ -161,6 +162,32 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "trilby_clip",
+        "description": (
+            "Cut a segment and render a 1080x1920 (9:16) vertical clip for Shorts/Reels/TikTok "
+            "using FFmpeg ('crop' or 'blur' layout), with optional DeepFilterNet audio cleanup "
+            "and vertical safe-zone animated .ass subtitles. Always ask user confirmation before rendering."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_file": {"type": "string", "description": "Absolute path to input video."},
+                "start": {"type": "string", "description": "Start offset in seconds (e.g. '120')."},
+                "duration": {"type": "string", "description": "Duration in seconds (e.g. '35')."},
+                "layout": {"type": "string", "enum": ["crop", "blur"], "default": "crop"},
+                "output_path": {"type": "string", "description": "Optional custom output MP4 path."},
+                "subs": {"type": "boolean", "default": False, "description": "Burn vertical animated .ass subtitles."},
+                "lang": {"type": "string", "default": "es"},
+                "model": {"type": "string", "default": "small"},
+                "max_words": {"type": "integer", "default": 3},
+                "clean_audio": {"type": "boolean", "default": False},
+                "audio_tone": {"type": "string", "enum": ["raw", "natural", "warm", "radio"], "default": "natural"},
+            },
+            "required": ["input_file"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -251,6 +278,26 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             hub_record,
             str(arguments["stream"]),
             "on" if arguments["enabled"] else "off",
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_clip":
+        rc, output = _capture_call(
+            run_clip,
+            input_file=str(arguments["input_file"]),
+            start=arguments.get("start"),
+            duration=arguments.get("duration"),
+            layout=str(arguments.get("layout", "crop")),
+            output_path=arguments.get("output_path"),
+            subs=bool(arguments.get("subs", False)),
+            lang=str(arguments.get("lang", "es")),
+            model=str(arguments.get("model", "small")),
+            max_words=int(arguments.get("max_words", 3)),
+            clean_audio=bool(arguments.get("clean_audio", False)),
+            audio_tone=str(arguments.get("audio_tone", "natural")),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],

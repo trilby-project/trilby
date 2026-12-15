@@ -30,7 +30,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.6.0`)
+## Comandos disponibles (`v0.7.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -170,6 +170,22 @@ trilby hub ui
 
 # Apagar MediaMTX limpiamente
 trilby hub stop
+```
+
+### 8. `trilby clip`
+Recorta un tramo y exporta un MP4 vertical **1080x1920 (`9:16`)** listo para YouTube Shorts, Instagram Reels y TikTok en una sola pasada de codificación de video:
+
+- **`--layout crop`** *(por defecto)*: recorta el centro del `16:9` para llenar toda la pantalla `1080x1920`.
+- **`--layout blur`**: mantiene el cuadro `16:9` entero en el centro sobre un fondo difuminado (ideal para pantallas, gráficos o tutoriales).
+- **`--subs`**: transcribe el recorte y quema subtítulos `.ass` animados en zona segura vertical (3 palabras por bloque).
+- **`--clean-audio`**: limpia el audio del recorte con DeepFilterNet antes de renderizar.
+
+```bash
+# Clip vertical de 35s arrancando en el segundo 120 (recorte centrado)
+trilby clip "/home/user/Vídeos/video.mp4" -s 120 -t 35
+
+# Clip vertical con fondo difuminado, audio limpio y subtítulos animados verticales
+trilby clip "/home/user/Vídeos/video.mp4" -s 120 -t 35 --layout blur --clean-audio --subs
 ```
 
 ---
