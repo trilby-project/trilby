@@ -93,7 +93,7 @@ trilby extract "/home/user/Videos/video.mp4" --format opus --mono
 Manages the real-time `Trilby Clean Mic` PipeWire virtual source using DeepFilterNet LADSPA (`~/.config/pipewire/pipewire.conf.d/99-trilby-clean-mic.conf`).
 
 ```bash
-trilby mic on [--atten 85]
+trilby mic on [--atten 85] [--tone raw|warm|radio]
 trilby mic status
 trilby mic off
 ```

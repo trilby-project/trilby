@@ -123,6 +123,9 @@ Real-time virtual clean microphone on **PipeWire** (**`Trilby Clean Mic`**) powe
 # Enable real-time virtual clean mic (downloads LADSPA plugin automatically if missing)
 trilby mic on
 
+# Enable with native PipeWire EQ warmth ('warm' or 'radio' inspired by Shure SM7B)
+trilby mic on --tone radio
+
 # Check live PipeWire status
 trilby mic status
 

@@ -262,6 +262,12 @@ def main(argv: list[str] | None = None) -> int:
         dest="atten_lim",
         help="DeepFilterNet maximum attenuation limit in dB for 'on' (default: 85).",
     )
+    mic_parser.add_argument(
+        "--tone",
+        choices=("raw", "warm", "radio"),
+        default="raw",
+        help="Optional native PipeWire EQ curve after DeepFilterNet: raw (default), warm, or radio (SM7B-inspired).",
+    )
 
     # trilby mcp
     subparsers.add_parser(
@@ -373,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "install":
             return install_mic_plugin()
         if args.action == "on":
-            return mic_on(atten_lim=args.atten_lim)
+            return mic_on(atten_lim=args.atten_lim, tone=args.tone)
         if args.action == "off":
             return mic_off()
         return mic_status()

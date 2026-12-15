@@ -123,6 +123,9 @@ Micrófono virtual limpio en tiempo real sobre **PipeWire** (**`Trilby Clean Mic
 # Activar el micrófono virtual limpio (descarga el plugin LADSPA automáticamente la primera vez)
 trilby mic on
 
+# Activar con ecualización nativa en PipeWire ('warm' o 'radio' inspirada en Shure SM7B)
+trilby mic on --tone radio
+
 # Verificar estado en PipeWire
 trilby mic status
 
