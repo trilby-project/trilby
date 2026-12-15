@@ -499,7 +499,6 @@ _UI_HTML = r"""<!DOCTYPE html>
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
         <label for="camName" style="font-size:0.85rem;color:var(--muted);">Stream name:</label>
         <input id="camName" type="text" value="cam1" oninput="refreshUrls()" />
-        <button class="primary" onclick="openPreview()">Open WebRTC Preview</button>
       </div>
       <div id="urlsArea"></div>
       <div class="meta" id="recDirLine"></div>
@@ -524,14 +523,6 @@ async function toggleRec(name, currentlyOn) {
     body: JSON.stringify({ path: name, record: !currentlyOn })
   });
   pollStatus();
-}
-
-function openPreview() {
-  const cam = (document.getElementById("camName").value || "cam1").trim();
-  const host = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-    ? "127.0.0.1"
-    : ((lastStatus && lastStatus.lan_ip) ? lastStatus.lan_ip : "127.0.0.1");
-  window.open(`http://${host}:8889/${encodeURIComponent(cam)}`, "_blank");
 }
 
 function refreshUrls() {
