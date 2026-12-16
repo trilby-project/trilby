@@ -1,0 +1,66 @@
+Name:           trilby
+Version:        0.7.0
+Release:        1%{?dist}
+Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
+
+License:        Apache-2.0
+URL:            https://github.com/trilby-project/trilby
+Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+
+BuildArch:      noarch
+
+BuildRequires:  python3-devel
+BuildRequires:  pyproject-rpm-macros
+BuildRequires:  python3dist(setuptools)
+BuildRequires:  python3dist(pytest)
+
+Requires:       python3 >= 3.10
+Recommends:     ffmpeg-free
+Recommends:     pipewire-utils
+Recommends:     podman
+
+%description
+Trilby is an open audiovisual production, broadcast ingest, and AI/MCP
+automation CLI built for Fedora and the RPM ecosystem.
+
+Includes:
+- trilby check: read-only PipeWire, Wayland, multi-GPU VA-API, V4L2, and Hub diagnostics
+- trilby transcribe: local word-level transcription and animated .ass subtitles (faster-whisper)
+- trilby audio: local voice noise suppression (DeepFilterNet) and broadcast tone presets
+- trilby extract: fast 48 kHz audio extraction from video
+- trilby mic: real-time virtual clean microphone on PipeWire
+- trilby mcp: zero-dependency JSON-RPC 2.0 MCP server over stdio
+- trilby hub: portable MediaMTX broadcast ingest controller (fMP4 + WebRTC/LL-HLS + Web UI)
+- trilby clip: single-pass 9:16 vertical clip generator (crop/blur + clean audio + subs)
+
+Note: Optional AI/audio engines (faster-whisper, DeepFilterNet) are downloaded
+on demand into the user's home directory via `trilby transcribe --install-env`
+and `trilby audio --install-env`.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%generate_buildrequires
+%pyproject_buildrequires
+
+%build
+%pyproject_wheel
+
+%install
+%pyproject_install
+%pyproject_save_files trilby
+
+%check
+%pyproject_check_import trilby
+if [ -d tests ]; then
+    %pytest -v
+fi
+
+%files -f %{pyproject_files}
+%license LICENSE
+%doc README.md README.es.md AGENTS.md docs/MANIFESTO.md docs/MANIFESTO.es.md
+%{_bindir}/trilby
+
+%changelog
+* Wed Dec 16 2026 Trilby Project <trilbynews@gmail.com> - 0.7.0-1
+- Initial Fedora RPM package for Trilby v0.7.0

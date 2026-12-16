@@ -30,7 +30,7 @@ jobs:
         run: pytest -v
 
   fedora:
-    name: pytest (Fedora container)
+    name: pytest & RPM build (Fedora container)
     runs-on: ubuntu-latest
     container:
       image: fedora:latest
@@ -38,10 +38,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Python and pytest via dnf
-        run: dnf install -y python3 python3-pytest
+      - name: Install Fedora Python & RPM build tools
+        run: >
+          dnf install -y git rpm-build pyproject-rpm-macros
+          python3-devel python3-setuptools python3-pip python3-wheel python3-pytest
 
       - name: Run pytest on Fedora
         env:
           PYTHONPATH: src
         run: pytest -v
+
+      - name: Build and install Fedora RPM from trilby.spec
+        run: |
+          VERSION=$(awk '/^Version:/ {print $2}' trilby.spec)
+          mkdir -p ~/rpmbuild/{SOURCES,SPECS}
+          git archive --format=tar.gz --prefix="trilby-${VERSION}/" HEAD -o ~/rpmbuild/SOURCES/"trilby-${VERSION}.tar.gz"
+          rpmbuild -ba trilby.spec
+          dnf install -y ~/rpmbuild/RPMS/noarch/trilby-*.noarch.rpm
+          trilby --version
+          trilby --help
