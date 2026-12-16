@@ -201,6 +201,16 @@ trilby clip "/home/user/Videos/video.mp4" -s 120 -t 35 --layout blur --clean-aud
 
 ---
 
+## Support the Project
+
+If Trilby saves you time in your audiovisual or broadcast workflow and you'd like to support ongoing development:
+
+- **Cafecito (Argentina / Mercado Pago):** https://cafecito.app/trilby
+- **USDT (BNB Smart Chain BEP20 / Polygon):** `0x8D833b77c0D27bCcA8786138b8574fB9769D0Fc1`
+- **USDT (Tron TRC20):** `TBU8h5vTA7MB2QrX79Q3ccXMjQuMdR3K7o`
+
+---
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE).
