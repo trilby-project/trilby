@@ -25,9 +25,13 @@ classifiers = [
 
 [project.optional-dependencies]
 transcribe = ["faster-whisper", "av<17"]
+dev = ["pytest>=8.0"]
 
 [project.scripts]
 trilby = "trilby.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -134,7 +134,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing Trilby's tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing all 8 Trilby tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_clip`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or `claude_desktop_config.json`):
 

@@ -134,7 +134,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 8 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `claude_desktop_config.json`):
 
