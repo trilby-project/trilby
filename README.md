@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.7.0`)
+## Available Commands (`v0.8.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -145,7 +145,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing all 8 Trilby tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_clip`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing all 10 Trilby tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_clip`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or `claude_desktop_config.json`):
 
@@ -161,11 +161,18 @@ Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or
 ```
 
 ### 7. `trilby hub`
-Portable broadcast ingest & studio controller built on **MediaMTX** (MIT). Launches MediaMTX via rootless **Podman** (Linux) or native binary (Linux / FreeBSD), controls native crash-resilient **`fMP4`** recording over MediaMTX's local REST API (`127.0.0.1:9997`), and serves a zero-dependency studio web UI (`http://127.0.0.1:8765`).
+Portable broadcast ingest, IP camera manager, live Multiview mosaic, and native **Cockpit** tab built on **MediaMTX** (MIT). Launches MediaMTX via rootless **Podman** (Linux) or native binary, controls native crash-resilient **`fMP4`** recording with configurable disk retention over MediaMTX's local REST API (`127.0.0.1:9997`), and serves a zero-dependency studio & multiview web UI (`http://127.0.0.1:8765`).
 
 ```bash
 # Generate mediamtx.yml and start MediaMTX (rootless Podman or native binary)
 trilby hub up
+
+# Add an IP camera (RTSP/SRT/RTMP) with 7-day disk retention (hot-loads live)
+trilby hub add cam_patio "rtsp://user:pass@192.168.0.50:554/stream1" --retention 7d --record
+
+# List or remove configured IP cameras
+trilby hub cameras
+trilby hub remove cam_patio
 
 # Print ready-to-copy SRT, RTSP, RTMP, and WebRTC URLs (LAN + Tailscale)
 trilby hub urls cam1
@@ -176,8 +183,12 @@ trilby hub status
 # Toggle native fMP4 recording on a live stream
 trilby hub record cam1 on
 
-# Start the local studio web UI (http://127.0.0.1:8765)
+# Start the local studio & live Multiview web UI (http://127.0.0.1:8765)
 trilby hub ui
+
+# Install the native Fedora / RHEL Cockpit sidebar tab (https://localhost:9090/trilby-hub)
+trilby hub cockpit install
+trilby hub cockpit status
 
 # Stop MediaMTX cleanly
 trilby hub stop
@@ -186,10 +197,10 @@ trilby hub stop
 ### 8. `trilby clip`
 Cut a segment and export a **1080x1920 (`9:16`)** vertical MP4 ready for YouTube Shorts, Instagram Reels, and TikTok in a single video encode pass:
 
-- **`--layout crop`** *(default)*: center-crops `16:9` to fill `1080x1920`.
+- **`--layout crop`** *(default)*: center-crops `16:9` to fill `1080x1920` with Lanczos scaling + Contrast Adaptive Sharpening (`--sharpen 0.35` by default).
 - **`--layout blur`**: keeps the full `16:9` frame centered over a blurred background (ideal for slides, screen recordings, or charts).
 - **`--subs`**: transcribes the clip and burns vertical safe-zone animated `.ass` subtitles (3 words/block).
-- **`--clean-audio`**: cleans voice noise via DeepFilterNet before rendering.
+- **`--clean-audio`**: cleans voice noise via DeepFilterNet before rendering (configurable with `--audio-tone` and `--atten <dB>`).
 
 ```bash
 # Center-cropped 35s vertical clip starting at 120s

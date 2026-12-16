@@ -80,15 +80,23 @@ def test_chunk_words_and_subtitle_builders() -> None:
 def test_clip_layout_filters_and_safe_tag() -> None:
     flag_crop, expr_crop = _build_layout_filter("crop")
     assert flag_crop == "-vf"
-    assert "scale=1080:1920:force_original_aspect_ratio=increase" in expr_crop
-    assert "crop=1080:1920" in expr_crop
+    assert "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos" in expr_crop
+    assert "crop=1080:1920,cas=strength=0.35,setsar=1" in expr_crop
     assert "ass=" not in expr_crop
+
+    _, expr_crop_nosharp = _build_layout_filter("crop", sharpen=0.0)
+    assert "cas=" not in expr_crop_nosharp
 
     flag_blur, expr_blur = _build_layout_filter("blur", Path("/tmp/subs.ass"))
     assert flag_blur == "-filter_complex"
     assert "gblur=sigma=28" in expr_blur
+    assert "flags=lanczos" in expr_blur
+    assert "cas=" not in expr_blur
     assert "overlay=(W-w)/2:(H-h)/2" in expr_blur
     assert "ass='/tmp/subs.ass'[vout]" in expr_blur
+
+    _, expr_blur_sharp = _build_layout_filter("blur", sharpen=0.5)
+    assert "cas=strength=0.50" in expr_blur_sharp
 
     assert _safe_tag(None) == "0"
     assert _safe_tag("01:02.5") == "01-02_5"

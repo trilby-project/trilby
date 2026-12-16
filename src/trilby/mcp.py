@@ -18,7 +18,7 @@ from trilby.audio import run_audio
 from trilby.check import run_check
 from trilby.clip import run_clip
 from trilby.extract import run_extract
-from trilby.hub import get_hub_status_data, hub_record
+from trilby.hub import get_hub_status_data, hub_add_camera, hub_record, hub_remove_camera
 from trilby.mic import mic_status
 from trilby.transcribe import run_transcribe
 
@@ -163,6 +163,45 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "trilby_hub_add_camera",
+        "description": (
+            "Register an IP camera or pull source (RTSP, SRT, RTMP, HTTP) in Trilby Hub "
+            "with configurable disk retention and hot-load it into MediaMTX."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Camera path name (e.g. 'cam_patio')."},
+                "source": {"type": "string", "description": "RTSP/SRT/RTMP/HTTP source URL."},
+                "retention": {
+                    "type": "string",
+                    "default": "0s",
+                    "description": "Disk retention duration (e.g. '24h', '7d', or '0s' to keep forever).",
+                },
+                "record": {"type": "boolean", "default": False, "description": "Continuously record in fMP4."},
+                "on_demand": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Pull stream only when viewers are connected (ignored when record=true).",
+                },
+            },
+            "required": ["name", "source"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_hub_remove_camera",
+        "description": "Remove a configured IP camera from Trilby Hub and unload it from MediaMTX.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Camera path name to remove."},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "trilby_clip",
         "description": (
             "Cut a segment and render a 1080x1920 (9:16) vertical clip for Shorts/Reels/TikTok "
@@ -183,6 +222,15 @@ TOOLS: list[dict[str, Any]] = [
                 "max_words": {"type": "integer", "default": 3},
                 "clean_audio": {"type": "boolean", "default": False},
                 "audio_tone": {"type": "string", "enum": ["raw", "natural", "warm", "radio"], "default": "natural"},
+                "atten_lim": {
+                    "type": "integer",
+                    "default": 85,
+                    "description": "DeepFilterNet attenuation limit in dB (default: 85; use 10-20 for distant/ambient audio).",
+                },
+                "sharpen": {
+                    "type": "number",
+                    "description": "Optional CAS edge sharpening strength 0.0-1.0 (default: 0.35 for crop, 0.0 for blur).",
+                },
             },
             "required": ["input_file"],
             "additionalProperties": False,
@@ -284,6 +332,30 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "isError": rc != 0,
         }
 
+    if name == "trilby_hub_add_camera":
+        rc, output = _capture_call(
+            hub_add_camera,
+            name=str(arguments["name"]),
+            source=str(arguments["source"]),
+            retention=str(arguments.get("retention", "0s")),
+            record=bool(arguments.get("record", False)),
+            on_demand=bool(arguments.get("on_demand", True)),
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_hub_remove_camera":
+        rc, output = _capture_call(
+            hub_remove_camera,
+            name=str(arguments["name"]),
+        )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
     if name == "trilby_clip":
         rc, output = _capture_call(
             run_clip,
@@ -298,6 +370,8 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             max_words=int(arguments.get("max_words", 3)),
             clean_audio=bool(arguments.get("clean_audio", False)),
             audio_tone=str(arguments.get("audio_tone", "natural")),
+            atten_lim=int(arguments.get("atten_lim", 85)),
+            sharpen=(float(arguments["sharpen"]) if arguments.get("sharpen") is not None else None),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],

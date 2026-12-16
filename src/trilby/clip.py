@@ -17,24 +17,34 @@ from trilby.audio import run_audio
 from trilby.transcribe import _escape_ffmpeg_filter_path, build_ass, run_transcribe
 
 
-def _build_layout_filter(layout: str, ass_path: Path | None = None) -> tuple[str, str]:
-    """Return (ffmpeg_flag, filter_expr) for 1080x1920 vertical video with optional .ass burn."""
+def _build_layout_filter(
+    layout: str,
+    ass_path: Path | None = None,
+    sharpen: float | None = None,
+) -> tuple[str, str]:
+    """Return (ffmpeg_flag, filter_expr) for 1080x1920 vertical video with optional .ass burn.
+
+    When `sharpen` is None, defaults to 0.35 (Contrast Adaptive Sharpening) for `crop`
+    (which upscales 607x1080 -> 1080x1920) and 0.0 for `blur`.
+    """
     ass_suffix = f",ass='{_escape_ffmpeg_filter_path(ass_path)}'" if ass_path else ""
+    strength = (0.35 if layout == "crop" else 0.0) if sharpen is None else max(0.0, min(1.0, float(sharpen)))
+    cas_suffix = f",cas=strength={strength:.2f}" if strength > 0.0 else ""
 
     if layout == "blur":
         expr = (
             "[0:v]split=2[bg][fg];"
             "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
             "crop=1080:1920,gblur=sigma=28,eq=brightness=-0.08[bgf];"
-            "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fgf];"
+            f"[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos{cas_suffix}[fgf];"
             f"[bgf][fgf]overlay=(W-w)/2:(H-h)/2,setsar=1{ass_suffix}[vout]"
         )
         return "-filter_complex", expr
 
-    # Default: 'crop' (center fill 1080x1920)
+    # Default: 'crop' (center fill 1080x1920 with Lanczos scaling + optional CAS edge sharpening)
     expr = (
-        "scale=1080:1920:force_original_aspect_ratio=increase,"
-        f"crop=1080:1920,setsar=1{ass_suffix}"
+        "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop=1080:1920{cas_suffix},setsar=1{ass_suffix}"
     )
     return "-vf", expr
 
@@ -57,6 +67,8 @@ def run_clip(
     max_words: int = 3,
     clean_audio: bool = False,
     audio_tone: str = "natural",
+    atten_lim: int = 85,
+    sharpen: float | None = None,
 ) -> int:
     """Cut a segment and export a 1080x1920 (9:16) vertical MP4 clip."""
     src = Path(input_file).expanduser().resolve()
@@ -91,7 +103,7 @@ def run_clip(
             trim_args.extend(["-t", str(duration)])
 
         if clean_audio:
-            print(f"==> [clip] Cleaning clip audio with DeepFilterNet (tone={audio_tone})...")
+            print(f"==> [clip] Cleaning clip audio with DeepFilterNet (tone={audio_tone}, atten={atten_lim} dB)...")
             cleaned_mp3 = tmp / "cleaned.mp3"
             rc = run_audio(
                 input_file=str(src),
@@ -99,6 +111,7 @@ def run_clip(
                 output_path=str(cleaned_mp3),
                 start=start,
                 duration=duration,
+                atten_lim=atten_lim,
                 keep_video=False,
             )
             if rc != 0:
@@ -161,7 +174,7 @@ def run_clip(
             print(f"==> [clip] Built vertical safe-zone .ass subtitles ({max_words} words/block).")
 
         # Step 2: Single-pass 1080x1920 video encode (+ optional .ass burn + optional cleaned audio)
-        flag, filter_expr = _build_layout_filter(layout, ass_file)
+        flag, filter_expr = _build_layout_filter(layout, ass_file, sharpen=sharpen)
         cmd = [ffmpeg_bin, "-y", "-v", "warning", "-stats", *trim_args, "-i", str(src)]
 
         if audio_input_for_final is not None:

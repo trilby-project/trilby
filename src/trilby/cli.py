@@ -10,8 +10,19 @@ from trilby import __version__
 from trilby.audio import install_audio_env, run_audio
 from trilby.check import CheckResult, run_check
 from trilby.clip import run_clip
+from trilby.cockpit_plugin import cockpit_install, cockpit_status, cockpit_uninstall
 from trilby.extract import run_extract
-from trilby.hub import hub_record, hub_status, hub_stop, hub_ui, hub_up, hub_urls
+from trilby.hub import (
+    hub_add_camera,
+    hub_cameras,
+    hub_record,
+    hub_remove_camera,
+    hub_status,
+    hub_stop,
+    hub_ui,
+    hub_up,
+    hub_urls,
+)
 from trilby.mcp import serve_stdio
 from trilby.mic import install_mic_plugin, mic_off, mic_on, mic_status
 from trilby.transcribe import install_transcribe_env, run_transcribe
@@ -300,6 +311,55 @@ def main(argv: list[str] | None = None) -> int:
         default="10m",
         help="fMP4 recording segment duration (default: 10m).",
     )
+    hub_up_p.add_argument(
+        "--retention",
+        default="0s",
+        help="Default disk retention for recordings, e.g. 24h, 7d, or 0s to keep forever (default: 0s).",
+    )
+
+    hub_add_p = hub_sub.add_parser(
+        "add",
+        help="Add an IP camera or pull source (RTSP/SRT/RTMP/HTTP) and hot-load into MediaMTX.",
+    )
+    hub_add_p.add_argument("name", help="Camera/stream path name (e.g. cam_patio).")
+    hub_add_p.add_argument("source", help="Source URL (e.g. rtsp://user:pass@192.168.0.50:554/stream1).")
+    hub_add_p.add_argument(
+        "--retention",
+        default="0s",
+        help="Auto-delete recordings older than this duration, e.g. 24h, 7d, or 0s (default: 0s).",
+    )
+    hub_add_p.add_argument(
+        "--record",
+        action="store_true",
+        help="Continuously record this camera in crash-resilient fMP4.",
+    )
+    hub_add_p.add_argument(
+        "--always-on",
+        action="store_true",
+        dest="always_on",
+        help="Keep pulling the camera continuously even when no viewers are connected.",
+    )
+
+    hub_rm_p = hub_sub.add_parser("remove", help="Remove a configured IP camera and unload from MediaMTX.")
+    hub_rm_p.add_argument("name", help="Camera/stream path name to remove.")
+
+    hub_cams_p = hub_sub.add_parser("cameras", help="List configured IP cameras and their live status.")
+    hub_cams_p.add_argument("--json", action="store_true", dest="cams_json", help="Output cameras as JSON.")
+
+    hub_cp_p = hub_sub.add_parser(
+        "cockpit",
+        help="Install, uninstall, or check the native Fedora/RHEL Cockpit tab for Trilby Hub.",
+    )
+    hub_cp_p.add_argument(
+        "cockpit_action",
+        choices=("install", "uninstall", "status"),
+        help="Action: install, uninstall, or status.",
+    )
+    hub_cp_p.add_argument(
+        "--system",
+        action="store_true",
+        help="Install/uninstall system-wide in /usr/share/cockpit/trilby-hub (requires sudo).",
+    )
 
     hub_st_p = hub_sub.add_parser("status", help="Show MediaMTX API status and active streams.")
     hub_st_p.add_argument("--json", action="store_true", dest="hub_json", help="Output status as JSON.")
@@ -362,6 +422,19 @@ def main(argv: list[str] | None = None) -> int:
         default="natural",
         dest="audio_tone",
         help="Tone preset for --clean-audio (default: natural).",
+    )
+    clip_parser.add_argument(
+        "--atten",
+        type=int,
+        default=85,
+        dest="clip_atten",
+        help="DeepFilterNet attenuation limit in dB for --clean-audio (default: 85; use 10-20 for noisy/distant ambient audio).",
+    )
+    clip_parser.add_argument(
+        "--sharpen",
+        type=float,
+        default=None,
+        help="Contrast Adaptive Sharpening strength 0.0-1.0 (default: 0.35 for crop, 0.0 for blur; set 0 to disable).",
     )
 
     args = parser.parse_args(argv)
@@ -441,7 +514,26 @@ def main(argv: list[str] | None = None) -> int:
                 runtime=args.runtime,
                 recordings_dir=args.recordings_dir,
                 segment_duration=args.segment,
+                retention=args.retention,
             )
+        if args.hub_action == "add":
+            return hub_add_camera(
+                name=args.name,
+                source=args.source,
+                retention=args.retention,
+                record=args.record,
+                on_demand=not args.always_on,
+            )
+        if args.hub_action == "remove":
+            return hub_remove_camera(args.name)
+        if args.hub_action == "cameras":
+            return hub_cameras(as_json=args.cams_json)
+        if args.hub_action == "cockpit":
+            if args.cockpit_action == "install":
+                return cockpit_install(system=args.system)
+            if args.cockpit_action == "uninstall":
+                return cockpit_uninstall(system=args.system)
+            return cockpit_status()
         if args.hub_action == "status":
             return hub_status(as_json=args.hub_json)
         if args.hub_action == "urls":
@@ -466,6 +558,8 @@ def main(argv: list[str] | None = None) -> int:
             max_words=args.max_words,
             clean_audio=args.clean_audio,
             audio_tone=args.audio_tone,
+            atten_lim=args.clip_atten,
+            sharpen=args.sharpen,
         )
 
     return 0

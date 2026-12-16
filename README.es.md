@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.7.0`)
+## Comandos disponibles (`v0.8.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -145,7 +145,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 8 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 10 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `claude_desktop_config.json`):
 
@@ -161,11 +161,18 @@ Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `clau
 ```
 
 ### 7. `trilby hub`
-Controlador portable de ingesta broadcast y estudio sobre **MediaMTX** (MIT). Despliega MediaMTX mediante **Podman** *rootless* (Linux) o binario nativo (Linux / FreeBSD), gestiona grabación nativa **`fMP4`** resistente a cortes vía API REST local (`127.0.0.1:9997`) y levanta un panel web de estudio sin dependencias externas (`http://127.0.0.1:8765`).
+Controlador portable de ingesta broadcast, gestor de cámaras IP, mosaico **Multiview** en vivo y pestaña nativa para **Cockpit** sobre **MediaMTX** (MIT). Despliega MediaMTX mediante **Podman** *rootless* (Linux) o binario nativo, gestiona grabación nativa **`fMP4`** resistente a cortes con retención de disco configurable vía API REST local (`127.0.0.1:9997`) y levanta un panel web de estudio y Multiview sin dependencias externas (`http://127.0.0.1:8765`).
 
 ```bash
 # Generar mediamtx.yml y levantar MediaMTX (Podman rootless o binario nativo)
 trilby hub up
+
+# Agregar una cámara IP (RTSP/SRT/RTMP) con retención de 7 días (carga en caliente)
+trilby hub add cam_patio "rtsp://user:pass@192.168.0.50:554/stream1" --retention 7d --record
+
+# Listar o quitar cámaras IP configuradas
+trilby hub cameras
+trilby hub remove cam_patio
 
 # Mostrar URLs listas para copiar (SRT, RTSP para OBS, RTMP y WebRTC en LAN + Tailscale)
 trilby hub urls cam1
@@ -176,8 +183,12 @@ trilby hub status
 # Activar/desactivar grabación nativa fMP4 sobre un stream en vivo
 trilby hub record cam1 on
 
-# Abrir el panel web de estudio (http://127.0.0.1:8765)
+# Abrir el panel web de estudio y Multiview (http://127.0.0.1:8765)
 trilby hub ui
+
+# Instalar la pestaña nativa en Cockpit (https://localhost:9090/trilby-hub)
+trilby hub cockpit install
+trilby hub cockpit status
 
 # Apagar MediaMTX limpiamente
 trilby hub stop
@@ -186,10 +197,10 @@ trilby hub stop
 ### 8. `trilby clip`
 Recorta un tramo y exporta un MP4 vertical **1080x1920 (`9:16`)** listo para YouTube Shorts, Instagram Reels y TikTok en una sola pasada de codificación de video:
 
-- **`--layout crop`** *(por defecto)*: recorta el centro del `16:9` para llenar toda la pantalla `1080x1920`.
+- **`--layout crop`** *(por defecto)*: recorta el centro del `16:9` para llenar `1080x1920` con escalado Lanczos + realce adaptativo de contornos (`--sharpen 0.35` por defecto).
 - **`--layout blur`**: mantiene el cuadro `16:9` entero en el centro sobre un fondo difuminado (ideal para pantallas, gráficos o tutoriales).
 - **`--subs`**: transcribe el recorte y quema subtítulos `.ass` animados en zona segura vertical (3 palabras por bloque).
-- **`--clean-audio`**: limpia el audio del recorte con DeepFilterNet antes de renderizar.
+- **`--clean-audio`**: limpia el audio del recorte con DeepFilterNet antes de renderizar (ajustable con `--audio-tone` y `--atten <dB>`).
 
 ```bash
 # Clip vertical de 35s arrancando en el segundo 120 (recorte centrado)
