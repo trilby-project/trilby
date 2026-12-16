@@ -12,15 +12,24 @@ Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · Guía para a
 
 ## Instalación rápida (Fedora / Linux)
 
-**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`; para `trilby audio` se requiere `ffmpeg`.
+**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`, `trilby mcp` y `trilby hub`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`; para `trilby audio` / `trilby clip` se requiere `ffmpeg`.
 
-### Opción 1 — Instalación en una línea con `uv` (recomendada)
+### Opción 1 — Paquete RPM nativo en Fedora y Rocky/Alma/RHEL 10 vía COPR (recomendada en sistemas RPM)
+```bash
+sudo dnf copr enable trilby-project/trilby
+sudo dnf install trilby
+trilby check
+```
+
+*(Los motores opcionales de IA/audio como `faster-whisper` y `DeepFilterNet` se descargan bajo demanda en tu carpeta personal mediante `trilby transcribe --install-env` y `trilby audio --install-env`.)*
+
+### Opción 2 — Instalación en una línea con `uv` (cualquier distro Linux)
 ```bash
 uv tool install git+https://github.com/trilby-project/trilby.git
 trilby check
 ```
 
-### Opción 2 — Clonando el repositorio
+### Opción 3 — Clonando el repositorio
 ```bash
 git clone https://github.com/trilby-project/trilby.git
 cd trilby

@@ -12,15 +12,24 @@ Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · AI Agent Guide: [A
 
 ## Quick Install (Fedora / Linux)
 
-**Base requirement:** Python 3.10+ (zero external dependencies for `trilby check`). `trilby transcribe` requires `uv` and `ffmpeg`; `trilby audio` requires `ffmpeg`.
+**Base requirement:** Python 3.10+ (zero external dependencies for `trilby check`, `trilby mcp`, and `trilby hub`). `trilby transcribe` requires `uv` and `ffmpeg`; `trilby audio` / `trilby clip` require `ffmpeg`.
 
-### Option 1 — One-line install with `uv` (recommended)
+### Option 1 — Native RPM on Fedora & Rocky/Alma/RHEL 10 via COPR (recommended on RPM systems)
+```bash
+sudo dnf copr enable trilby-project/trilby
+sudo dnf install trilby
+trilby check
+```
+
+*(Optional AI/audio engines such as `faster-whisper` and `DeepFilterNet` are downloaded on demand into your home directory via `trilby transcribe --install-env` and `trilby audio --install-env`.)*
+
+### Option 2 — One-line install with `uv` (any Linux distro)
 ```bash
 uv tool install git+https://github.com/trilby-project/trilby.git
 trilby check
 ```
 
-### Option 2 — Clone the repository
+### Option 3 — Clone the repository
 ```bash
 git clone https://github.com/trilby-project/trilby.git
 cd trilby
