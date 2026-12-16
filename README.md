@@ -2,6 +2,8 @@
 
 # Trilby
 
+[![CI](https://github.com/trilby-project/trilby/actions/workflows/ci.yml/badge.svg)](https://github.com/trilby-project/trilby/actions/workflows/ci.yml)
+
 **Open audiovisual engineering for Fedora and the RPM ecosystem.**
 
 Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
