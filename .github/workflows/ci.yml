@@ -40,7 +40,7 @@ jobs:
 
       - name: Install Fedora Python & RPM build tools
         run: >
-          dnf install -y git rpm-build pyproject-rpm-macros
+          dnf install -y tar rpm-build pyproject-rpm-macros
           python3-devel python3-setuptools python3-pip python3-wheel python3-pytest
 
       - name: Run pytest on Fedora
@@ -50,10 +50,9 @@ jobs:
 
       - name: Build and install Fedora RPM from trilby.spec
         run: |
-          git config --global --add safe.directory "*"
           VERSION=$(awk '/^Version:/ {print $2}' trilby.spec)
           mkdir -p ~/rpmbuild/{SOURCES,SPECS}
-          git archive --format=tar.gz --prefix="trilby-${VERSION}/" HEAD -o ~/rpmbuild/SOURCES/"trilby-${VERSION}.tar.gz"
+          tar --exclude=.git --exclude=.pytest_cache --transform="s,^\.,trilby-${VERSION}," -czf ~/rpmbuild/SOURCES/"trilby-${VERSION}.tar.gz" .
           rpmbuild -ba trilby.spec
           dnf install -y ~/rpmbuild/RPMS/noarch/trilby-*.noarch.rpm
           trilby --version
