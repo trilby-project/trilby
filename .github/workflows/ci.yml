@@ -50,6 +50,7 @@ jobs:
 
       - name: Build and install Fedora RPM from trilby.spec
         run: |
+          git config --global --add safe.directory "*"
           VERSION=$(awk '/^Version:/ {print $2}' trilby.spec)
           mkdir -p ~/rpmbuild/{SOURCES,SPECS}
           git archive --format=tar.gz --prefix="trilby-${VERSION}/" HEAD -o ~/rpmbuild/SOURCES/"trilby-${VERSION}.tar.gz"
