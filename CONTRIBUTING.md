@@ -1,3 +1,5 @@
+> **English** | [Español](CONTRIBUTING.es.md)
+
 # Contributing to Trilby
 
 Thank you for your interest in contributing to **Trilby**. To keep the codebase lean, portable, and maintainable across Linux and UNIX-like systems, please read these guidelines before opening a Pull Request.
