@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.8.0
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -62,6 +62,8 @@ fi
 %{_bindir}/trilby
 
 %changelog
+* Sat Dec 19 2026 Trilby Project <trilbynews@gmail.com> - 0.9.0-1
+- Add RTMP multistreaming (trilby hub relay), live fMP4 block size selector, and step-by-step user guides
 * Wed Dec 16 2026 Trilby Project <trilbynews@gmail.com> - 0.8.0-1
 - Add IP camera RTSP/SRT pull management with disk retention, live Multiview mosaic, native Cockpit plugin, and clip --atten/--sharpen
 * Wed Dec 16 2026 Trilby Project <trilbynews@gmail.com> - 0.7.0-1

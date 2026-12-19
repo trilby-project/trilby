@@ -37,12 +37,15 @@ MEDIAMTX_YML = CONFIG_DIR / "mediamtx.yml"
 PID_FILE = CONFIG_DIR / "mediamtx.pid"
 STATE_FILE = CONFIG_DIR / "state.json"
 CAMERAS_FILE = CONFIG_DIR / "cameras.json"
+RELAYS_FILE = CONFIG_DIR / "relays.json"
+RELAYS_LOG_DIR = CONFIG_DIR / "relays"
 
 CONTAINER_NAME = "trilby-hub-mediamtx"
 MEDIAMTX_IMAGE = "docker.io/bluenviron/mediamtx:latest"
 DEFAULT_API_BASE = "http://127.0.0.1:9997"
 
 _ALLOWED_SOURCE_SCHEMES = ("rtsp://", "rtsps://", "rtmp://", "rtmps://", "srt://", "http://", "https://")
+_ALLOWED_RELAY_SCHEMES = ("rtmp://", "rtmps://")
 _STREAM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_/-]{0,63}$")
 _DURATION_RE = re.compile(r"^(\d+)([smhd])$")
 
@@ -104,6 +107,48 @@ def _save_cameras(cameras: dict[str, dict[str, Any]], cameras_file: Path | None 
     path = cameras_file or CAMERAS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cameras, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _mask_rtmp_url(url: str) -> str:
+    """Mask stream key in rtmp://host/app/SECRET_KEY -> rtmp://host/app/***KEY."""
+    masked = _mask_url_credentials(url)
+    parsed = urllib.parse.urlsplit(masked)
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 2:
+        key = parts[-1]
+        parts[-1] = f"***{key[-4:]}" if len(key) > 6 else "***"
+        new_path = "/" + "/".join(parts)
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, new_path, "", ""))
+    return masked
+
+
+def _pid_alive(pid: int | None) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _load_relays(relays_file: Path | None = None) -> dict[str, dict[str, Any]]:
+    path = relays_file or RELAYS_FILE
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _save_relays(relays: dict[str, dict[str, Any]], relays_file: Path | None = None) -> None:
+    path = relays_file or RELAYS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(relays, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def _default_recordings_dir() -> Path:
@@ -380,7 +425,73 @@ def hub_stop() -> int:
 
     if not stopped:
         print("Trilby Hub was not running.")
+
+    # Also stop any running RTMP relay processes cleanly
+    relays = _load_relays()
+    changed = False
+    for rname, rcfg in relays.items():
+        rpid = rcfg.get("pid")
+        if _pid_alive(rpid):
+            try:
+                os.kill(int(rpid), signal.SIGTERM)
+                print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
+            except OSError:
+                pass
+            rcfg["pid"] = None
+            changed = True
+    if changed:
+        _save_relays(relays)
     return 0
+
+
+def _get_segment_duration_str() -> str:
+    if STATE_FILE.is_file():
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if data.get("segment_duration"):
+                return str(data["segment_duration"])
+        except (OSError, json.JSONDecodeError):
+            pass
+    return "10m"
+
+
+def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> int:
+    """Update fMP4 recording segment duration (e.g. 10m, 15m, 30m, 1h) live and persistently."""
+    try:
+        norm = _normalize_duration(segment_duration)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if norm == "0s":
+        print("ERROR: Segment duration must be > 0 (e.g. 10m, 15m, 30m, 1h).", file=sys.stderr)
+        return 1
+
+    # Persist in STATE_FILE so next `hub up` uses it too
+    state: dict[str, Any] = {}
+    if STATE_FILE.is_file():
+        try:
+            state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            state = {}
+    state["segment_duration"] = norm
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+    # Apply live to MediaMTX pathDefaults if online
+    code, resp = _api_request(
+        "PATCH",
+        "/v3/config/pathdefaults/patch",
+        {"recordSegmentDuration": norm},
+        api_base=api_base,
+    )
+    if code in (200, 201):
+        print(f"fMP4 recording block size updated live to: {norm}")
+        return 0
+    if code == 0:
+        print(f"fMP4 recording block size saved as: {norm} (applies on next `trilby hub up`).")
+        return 0
+    print(f"WARN: Saved {norm}, but MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
+    return 1
 
 
 def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
@@ -393,6 +504,8 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
             "error": paths_resp.get("error", f"HTTP {code}"),
             "paths": [],
             "cameras": get_cameras_data(api_base=api_base, live_paths={}),
+            "relays": get_relays_data(),
+            "segment_duration": _get_segment_duration_str(),
             "lan_ip": _detect_lan_ip(),
             "tailscale_ip": _detect_tailscale_ip(),
             "recordings_dir": _get_recordings_dir_str(),
@@ -430,10 +543,235 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
         "api_base": api_base,
         "paths": paths_out,
         "cameras": get_cameras_data(api_base=api_base, live_paths=live_map),
+        "relays": get_relays_data(),
+        "segment_duration": _get_segment_duration_str(),
         "lan_ip": _detect_lan_ip(),
         "tailscale_ip": _detect_tailscale_ip(),
         "recordings_dir": _get_recordings_dir_str(),
     }
+
+
+def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
+    """Return all configured RTMP multistream relays with live running state."""
+    relays = _load_relays(relays_file=relays_file)
+    out: list[dict[str, Any]] = []
+    dirty = False
+    for name, cfg in sorted(relays.items()):
+        pid = cfg.get("pid")
+        running = _pid_alive(pid)
+        if pid and not running:
+            cfg["pid"] = None
+            dirty = True
+        out.append(
+            {
+                "name": name,
+                "stream": str(cfg.get("stream", "cam1")),
+                "url_masked": _mask_rtmp_url(str(cfg.get("url", ""))),
+                "audio_copy": bool(cfg.get("audio_copy", False)),
+                "running": running,
+                "pid": int(pid) if running else None,
+            }
+        )
+    if dirty:
+        _save_relays(relays, relays_file=relays_file)
+    return out
+
+
+def _build_relay_ffmpeg_cmd(
+    ffmpeg_bin: str,
+    stream: str,
+    rtmp_url: str,
+    audio_copy: bool = False,
+) -> list[str]:
+    """Build FFmpeg command to push a local MediaMTX stream to an RTMP destination.
+
+    Video is always copied (`-c:v copy`, ~0% CPU). Audio defaults to AAC 160k so
+    RTMP/FLV works seamlessly even when OBS publishes Opus for WebRTC preview.
+    """
+    audio_args = ["-c:a", "copy"] if audio_copy else ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+    return [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-rtsp_transport",
+        "tcp",
+        "-i",
+        f"rtsp://127.0.0.1:8554/{stream}",
+        "-c:v",
+        "copy",
+        *audio_args,
+        "-f",
+        "flv",
+        rtmp_url,
+    ]
+
+
+def hub_relay_add(
+    name: str,
+    stream: str,
+    url: str,
+    audio_copy: bool = False,
+    relays_file: Path | None = None,
+) -> int:
+    """Save an RTMP multistream destination (YouTube, Twitch, Cloudflare, etc.)."""
+    try:
+        clean_name = _validate_stream_name(name)
+        clean_stream = _validate_stream_name(stream)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    clean_url = url.strip()
+    if not clean_url.lower().startswith(_ALLOWED_RELAY_SCHEMES):
+        print(
+            f"ERROR: Relay URL must start with rtmp:// or rtmps:// (got '{url}').",
+            file=sys.stderr,
+        )
+        return 1
+
+    relays = _load_relays(relays_file=relays_file)
+    old_pid = relays.get(clean_name, {}).get("pid")
+    relays[clean_name] = {
+        "stream": clean_stream,
+        "url": clean_url,
+        "audio_copy": bool(audio_copy),
+        "pid": old_pid if _pid_alive(old_pid) else None,
+    }
+    _save_relays(relays, relays_file=relays_file)
+    print(f"RTMP relay '{clean_name}' saved:")
+    print(f"  Source stream: {clean_stream} (rtsp://127.0.0.1:8554/{clean_stream})")
+    print(f"  Destination:   {_mask_rtmp_url(clean_url)}")
+    print(f"  Start it with: trilby hub relay start {clean_name}")
+    return 0
+
+
+def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
+    """Start pushing a saved RTMP relay via detached `ffmpeg -c:v copy`."""
+    try:
+        clean_name = _validate_stream_name(name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    relays = _load_relays(relays_file=relays_file)
+    cfg = relays.get(clean_name)
+    if not cfg:
+        print(f"ERROR: Relay '{clean_name}' not found. Add it with `trilby hub relay add`.", file=sys.stderr)
+        return 1
+
+    if _pid_alive(cfg.get("pid")):
+        print(f"RTMP relay '{clean_name}' is already streaming (PID {cfg['pid']}).")
+        return 0
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("ERROR: 'ffmpeg' is not installed.", file=sys.stderr)
+        return 1
+
+    RELAYS_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_file = RELAYS_LOG_DIR / f"{clean_name}.log"
+    cmd = _build_relay_ffmpeg_cmd(
+        ffmpeg_bin,
+        str(cfg["stream"]),
+        str(cfg["url"]),
+        audio_copy=bool(cfg.get("audio_copy", False)),
+    )
+    with open(log_file, "ab") as lf:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=lf,
+            stderr=lf,
+            start_new_session=True,
+        )
+
+    # Brief check to catch immediate connection errors
+    time.sleep(0.4)
+    if proc.poll() is not None:
+        print(
+            f"ERROR: Relay '{clean_name}' exited immediately (code {proc.returncode}). "
+            f"Check that stream '{cfg['stream']}' is LIVE and see log: {log_file}",
+            file=sys.stderr,
+        )
+        return 1
+
+    cfg["pid"] = proc.pid
+    _save_relays(relays, relays_file=relays_file)
+    print(f"RTMP relay '{clean_name}' STREAMING (PID {proc.pid}) -> {_mask_rtmp_url(str(cfg['url']))}")
+    return 0
+
+
+def hub_relay_stop(name: str, relays_file: Path | None = None) -> int:
+    """Stop a running RTMP relay cleanly."""
+    try:
+        clean_name = _validate_stream_name(name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    relays = _load_relays(relays_file=relays_file)
+    cfg = relays.get(clean_name)
+    if not cfg:
+        print(f"ERROR: Relay '{clean_name}' not found.", file=sys.stderr)
+        return 1
+
+    pid = cfg.get("pid")
+    if _pid_alive(pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            print(f"Stopped RTMP relay '{clean_name}' (PID {pid}).")
+        except OSError as exc:
+            print(f"ERROR stopping relay '{clean_name}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        print(f"RTMP relay '{clean_name}' was already stopped.")
+
+    cfg["pid"] = None
+    _save_relays(relays, relays_file=relays_file)
+    return 0
+
+
+def hub_relay_remove(name: str, relays_file: Path | None = None) -> int:
+    """Stop (if running) and delete a saved RTMP relay."""
+    try:
+        clean_name = _validate_stream_name(name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    relays = _load_relays(relays_file=relays_file)
+    cfg = relays.get(clean_name)
+    if not cfg:
+        print(f"Relay '{clean_name}' was not configured.", file=sys.stderr)
+        return 1
+
+    pid = cfg.get("pid")
+    if _pid_alive(pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+    del relays[clean_name]
+    _save_relays(relays, relays_file=relays_file)
+    print(f"RTMP relay '{clean_name}' removed.")
+    return 0
+
+
+def hub_relay_list(as_json: bool = False, relays_file: Path | None = None) -> int:
+    """List configured RTMP multistream destinations."""
+    items = get_relays_data(relays_file=relays_file)
+    if as_json:
+        print(json.dumps(items, indent=2, ensure_ascii=False))
+        return 0
+    if not items:
+        print("No RTMP multistream relays configured yet.")
+        print("Add one with: trilby hub relay add youtube cam1 \"rtmp://a.rtmp.youtube.com/live2/YOUR_KEY\"")
+        return 0
+    print(f"Configured RTMP relays ({len(items)}):")
+    for r in items:
+        state = f"STREAMING (PID {r['pid']})" if r["running"] else "STOPPED"
+        print(f"  - {r['name']} [{state}] | stream={r['stream']} -> {r['url_masked']}")
+    return 0
 
 
 def get_cameras_data(
@@ -781,6 +1119,7 @@ _UI_HTML = r"""<!DOCTYPE html>
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio" onclick="switchTab('studio')">Studio & Streams</button>
+    <button class="tab-btn" data-tab="relays" onclick="switchTab('relays')">Multistream (RTMP)</button>
     <button class="tab-btn" data-tab="cameras" onclick="switchTab('cameras')">IP Cameras</button>
     <button class="tab-btn" data-tab="multiview" onclick="switchTab('multiview')">Multiview Mosaic</button>
   </nav>
@@ -788,7 +1127,19 @@ _UI_HTML = r"""<!DOCTYPE html>
   <!-- TAB 1: STUDIO & STREAMS -->
   <div id="tab-studio" class="tab-panel active">
     <section class="card">
-      <h2>Live Streams & Native fMP4 Recording</h2>
+      <h2>
+        <span>Live Streams & Native fMP4 Recording</span>
+        <span class="mv-toolbar">
+          <label for="segSelect" style="font-size:0.78rem;color:var(--muted);">fMP4 block:</label>
+          <select id="segSelect" onchange="setSegment(this.value)">
+            <option value="5m">5 min</option>
+            <option value="10m" selected>10 min</option>
+            <option value="15m">15 min</option>
+            <option value="30m">30 min</option>
+            <option value="1h">1 hour</option>
+          </select>
+        </span>
+      </h2>
       <div id="streamsArea" class="empty">Loading...</div>
     </section>
 
@@ -800,6 +1151,35 @@ _UI_HTML = r"""<!DOCTYPE html>
       </div>
       <div id="urlsArea"></div>
       <div class="meta" id="recDirLine"></div>
+    </section>
+  </div>
+
+  <!-- TAB 2: MULTISTREAM (RTMP) -->
+  <div id="tab-relays" class="tab-panel">
+    <section class="card">
+      <h2>Add RTMP Multistream Destination (YouTube · Twitch · Cloudflare · Kick)</h2>
+      <div class="form-row">
+        <div class="field">
+          <label for="relName">Destination Name</label>
+          <input id="relName" type="text" placeholder="youtube" style="width:150px;" />
+        </div>
+        <div class="field">
+          <label for="relStream">Source Stream</label>
+          <input id="relStream" type="text" value="cam1" style="width:130px;" />
+        </div>
+        <div class="field" style="flex:1;min-width:260px;">
+          <label for="relUrl">RTMP Server URL + Stream Key</label>
+          <input id="relUrl" type="text" placeholder="rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx" style="width:100%;" />
+        </div>
+        <button class="primary" onclick="addRelay()">Add Destination</button>
+      </div>
+      <div class="meta">Uses <code>ffmpeg -c:v copy</code> (~0% video CPU) + AAC audio so YouTube/Twitch/Cloudflare work even when OBS sends Opus for WebRTC preview.</div>
+      <div id="relMsg" class="msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>Configured RTMP Destinations</h2>
+      <div id="relaysArea" class="empty">No RTMP destinations configured yet.</div>
     </section>
   </div>
 
@@ -922,6 +1302,93 @@ async function hubControl(action) {
     g.textContent = String(e);
   }
   pollStatus();
+}
+
+async function setSegment(val) {
+  const g = document.getElementById("globalMsg");
+  g.className = "msg";
+  g.textContent = `Updating fMP4 block size to ${val}...`;
+  const res = await fetch("/api/segment", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ segment: val })
+  });
+  const out = await res.json();
+  g.className = (res.ok && out.ok) ? "msg ok" : "msg err";
+  g.textContent = (res.ok && out.ok) ? `fMP4 recording block size set to ${val}.` : (out.error || "Failed.");
+}
+
+async function addRelay() {
+  const msg = document.getElementById("relMsg");
+  const name = document.getElementById("relName").value.trim();
+  const stream = document.getElementById("relStream").value.trim() || "cam1";
+  const url = document.getElementById("relUrl").value.trim();
+  if (!name || !url) {
+    msg.className = "msg err";
+    msg.textContent = "Please provide Destination Name and RTMP URL.";
+    return;
+  }
+  const res = await fetch("/api/relays/add", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, stream, url })
+  });
+  const out = await res.json();
+  if (res.ok && out.ok) {
+    msg.className = "msg ok";
+    msg.textContent = `Destination '${name}' saved. Click Start when stream '${stream}' is LIVE.`;
+    document.getElementById("relName").value = "";
+    document.getElementById("relUrl").value = "";
+    pollStatus();
+  } else {
+    msg.className = "msg err";
+    msg.textContent = out.error || "Invalid RTMP URL or name.";
+  }
+}
+
+async function relayAction(action, name) {
+  const msg = document.getElementById("relMsg");
+  if (action === "remove" && !confirm(`Remove RTMP destination '${name}'?`)) return;
+  msg.className = "msg";
+  msg.textContent = `${action} '${name}'...`;
+  const res = await fetch(`/api/relays/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name })
+  });
+  const out = await res.json();
+  msg.className = (res.ok && out.ok) ? "msg ok" : "msg err";
+  msg.textContent = (res.ok && out.ok) ? `Relay '${name}': ${action} OK.` : (out.error || `Failed to ${action} '${name}'.`);
+  pollStatus();
+}
+
+function renderRelays(data) {
+  const area = document.getElementById("relaysArea");
+  const items = (data && data.relays) ? data.relays : [];
+  if (!items.length) {
+    area.innerHTML = `<div class="empty">No RTMP destinations configured yet. Add YouTube, Twitch, Cloudflare or Kick above.</div>`;
+    return;
+  }
+  area.innerHTML = `<table>
+    <thead><tr><th>Destination</th><th>State</th><th>Source Stream</th><th>RTMP Target</th><th>Actions</th></tr></thead>
+    <tbody>
+      ${items.map(r => {
+        const btn = r.running
+          ? `<button class="rec-on" onclick='relayAction("stop", ${JSON.stringify(r.name)})'>STOP</button>`
+          : `<button class="ok-btn" onclick='relayAction("start", ${JSON.stringify(r.name)})'>START LIVE</button>`;
+        return `<tr>
+          <td><strong>${esc(r.name)}</strong></td>
+          <td><span class="badge"><span class="dot ${r.running ? 'rec' : ''}"></span>${r.running ? 'STREAMING' : 'STOPPED'}</span></td>
+          <td>${esc(r.stream)}</td>
+          <td style="font-family:ui-monospace,monospace;font-size:0.8rem;">${esc(r.url_masked)}</td>
+          <td style="display:flex;gap:6px;">
+            ${btn}
+            <button class="danger" onclick='relayAction("remove", ${JSON.stringify(r.name)})'>Remove</button>
+          </td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  </table>`;
 }
 
 async function toggleRec(name, currentlyOn) {
@@ -1106,6 +1573,10 @@ async function pollStatus() {
       meta.textContent = `MediaMTX not reachable (${data.error}). Run: trilby hub up`;
     }
     recLine.textContent = `Native fMP4 recordings folder: ${data.recordings_dir}`;
+    const segSel = document.getElementById("segSelect");
+    if (segSel && data.segment_duration && Array.from(segSel.options).some(o => o.value === data.segment_duration)) {
+      segSel.value = data.segment_duration;
+    }
 
     const area = document.getElementById("streamsArea");
     if (!data.online) {
@@ -1137,6 +1608,7 @@ async function pollStatus() {
       </table>`;
     }
     refreshUrls();
+    renderRelays(data);
     renderCameras(data);
     if (currentTab === "multiview") {
       renderMultiview(false);
@@ -1207,6 +1679,48 @@ def hub_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "action must be 'up' or 'stop'"})
                     return
                 self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY, {"ok": rc == 0})
+                return
+
+            if self.path == "/api/segment":
+                data = self._read_json_body()
+                seg = str((data or {}).get("segment", "")).strip()
+                rc = hub_set_segment(seg)
+                self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, {"ok": rc == 0})
+                return
+
+            if self.path == "/api/relays/add":
+                data = self._read_json_body()
+                if not data or not data.get("name") or not data.get("url"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "name and url are required"})
+                    return
+                rc = hub_relay_add(
+                    name=str(data["name"]),
+                    stream=str(data.get("stream", "cam1")),
+                    url=str(data["url"]),
+                    audio_copy=bool(data.get("audio_copy", False)),
+                )
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "error": None if rc == 0 else "Invalid relay name or RTMP URL."},
+                )
+                return
+
+            if self.path in ("/api/relays/start", "/api/relays/stop", "/api/relays/remove"):
+                data = self._read_json_body()
+                if not data or not data.get("name"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "name is required"})
+                    return
+                rname = str(data["name"])
+                if self.path.endswith("/start"):
+                    rc = hub_relay_start(rname)
+                elif self.path.endswith("/stop"):
+                    rc = hub_relay_stop(rname)
+                else:
+                    rc = hub_relay_remove(rname)
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
+                    {"ok": rc == 0, "error": None if rc == 0 else f"Failed on relay '{rname}' (ensure source stream is LIVE)."},
+                )
                 return
 
             if self.path == "/api/record":

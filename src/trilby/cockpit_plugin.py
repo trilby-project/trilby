@@ -147,6 +147,7 @@ def render_cockpit_html() -> str:
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio" onclick="switchTab('studio')">Studio & Streams</button>
+    <button class="tab-btn" data-tab="relays" onclick="switchTab('relays')">Multistream (RTMP)</button>
     <button class="tab-btn" data-tab="cameras" onclick="switchTab('cameras')">IP Cameras</button>
     <button class="tab-btn" data-tab="multiview" onclick="switchTab('multiview')">Multiview Mosaic</button>
   </nav>
@@ -154,7 +155,19 @@ def render_cockpit_html() -> str:
   <!-- TAB 1: STUDIO & STREAMS -->
   <div id="tab-studio" class="tab-panel active">
     <section class="card">
-      <h2>Live Streams & Native fMP4 Recording</h2>
+      <h2>
+        <span>Live Streams & Native fMP4 Recording</span>
+        <span class="mv-toolbar">
+          <label for="segSelect" style="font-size:0.78rem;color:var(--muted);">fMP4 block:</label>
+          <select id="segSelect" onchange="setSegment(this.value)">
+            <option value="5m">5 min</option>
+            <option value="10m" selected>10 min</option>
+            <option value="15m">15 min</option>
+            <option value="30m">30 min</option>
+            <option value="1h">1 hour</option>
+          </select>
+        </span>
+      </h2>
       <div id="streamsArea" class="empty">Loading...</div>
     </section>
 
@@ -166,6 +179,35 @@ def render_cockpit_html() -> str:
       </div>
       <div id="urlsArea"></div>
       <div class="meta" id="recDirLine"></div>
+    </section>
+  </div>
+
+  <!-- TAB 2: MULTISTREAM (RTMP) -->
+  <div id="tab-relays" class="tab-panel">
+    <section class="card">
+      <h2>Add RTMP Multistream Destination (YouTube · Twitch · Cloudflare · Kick)</h2>
+      <div class="form-row">
+        <div class="field">
+          <label for="relName">Destination Name</label>
+          <input id="relName" type="text" placeholder="youtube" style="width:150px;" />
+        </div>
+        <div class="field">
+          <label for="relStream">Source Stream</label>
+          <input id="relStream" type="text" value="cam1" style="width:130px;" />
+        </div>
+        <div class="field" style="flex:1;min-width:260px;">
+          <label for="relUrl">RTMP Server URL + Stream Key</label>
+          <input id="relUrl" type="text" placeholder="rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx" style="width:100%;" />
+        </div>
+        <button class="primary" onclick="addRelay()">Add Destination</button>
+      </div>
+      <div class="meta">Uses <code>ffmpeg -c:v copy</code> (~0% video CPU) + AAC audio so YouTube/Twitch/Cloudflare work even when OBS sends Opus for WebRTC preview.</div>
+      <div id="relMsg" class="msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>Configured RTMP Destinations</h2>
+      <div id="relaysArea" class="empty">No RTMP destinations configured yet.</div>
     </section>
   </div>
 
@@ -300,6 +342,78 @@ async function hubControl(action) {
     g.textContent = res.out || res.err || "Command failed.";
   }
   pollStatus();
+}
+
+async function setSegment(val) {
+  const g = document.getElementById("globalMsg");
+  g.className = "msg";
+  g.textContent = `Updating fMP4 block size to ${val}...`;
+  const res = await runTrilby(["hub", "segment", val]);
+  g.className = res.ok ? "msg ok" : "msg err";
+  g.textContent = res.ok ? `fMP4 recording block size set to ${val}.` : (res.out || res.err || "Failed.");
+}
+
+async function addRelay() {
+  const msg = document.getElementById("relMsg");
+  const name = document.getElementById("relName").value.trim();
+  const stream = document.getElementById("relStream").value.trim() || "cam1";
+  const url = document.getElementById("relUrl").value.trim();
+  if (!name || !url) {
+    msg.className = "msg err";
+    msg.textContent = "Please provide Destination Name and RTMP URL.";
+    return;
+  }
+  const res = await runTrilby(["hub", "relay", "add", name, stream, url]);
+  if (res.ok) {
+    msg.className = "msg ok";
+    msg.textContent = `Destination '${name}' saved.`;
+    document.getElementById("relName").value = "";
+    document.getElementById("relUrl").value = "";
+    pollStatus();
+  } else {
+    msg.className = "msg err";
+    msg.textContent = res.out || res.err || "Failed to add relay.";
+  }
+}
+
+async function relayAction(action, name) {
+  const msg = document.getElementById("relMsg");
+  if (action === "remove" && !confirm(`Remove RTMP destination '${name}'?`)) return;
+  msg.className = "msg";
+  msg.textContent = `${action} '${name}'...`;
+  const res = await runTrilby(["hub", "relay", action, name]);
+  msg.className = res.ok ? "msg ok" : "msg err";
+  msg.textContent = res.ok ? `Relay '${name}': ${action} OK.` : (res.out || res.err || `Failed to ${action}.`);
+  pollStatus();
+}
+
+function renderRelays(data) {
+  const area = document.getElementById("relaysArea");
+  const items = (data && data.relays) ? data.relays : [];
+  if (!items.length) {
+    area.innerHTML = `<div class="empty">No RTMP destinations configured yet. Add YouTube, Twitch, Cloudflare or Kick above.</div>`;
+    return;
+  }
+  area.innerHTML = `<table>
+    <thead><tr><th>Destination</th><th>State</th><th>Source Stream</th><th>RTMP Target</th><th>Actions</th></tr></thead>
+    <tbody>
+      ${items.map(r => {
+        const btn = r.running
+          ? `<button class="rec-on" onclick='relayAction("stop", ${JSON.stringify(r.name)})'>STOP</button>`
+          : `<button class="ok-btn" onclick='relayAction("start", ${JSON.stringify(r.name)})'>START LIVE</button>`;
+        return `<tr>
+          <td><strong>${esc(r.name)}</strong></td>
+          <td><span class="badge"><span class="dot ${r.running ? 'rec' : ''}"></span>${r.running ? 'STREAMING' : 'STOPPED'}</span></td>
+          <td>${esc(r.stream)}</td>
+          <td style="font-family:ui-monospace,monospace;font-size:0.8rem;">${esc(r.url_masked)}</td>
+          <td style="display:flex;gap:6px;">
+            ${btn}
+            <button class="danger" onclick='relayAction("remove", ${JSON.stringify(r.name)})'>Remove</button>
+          </td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  </table>`;
 }
 
 async function toggleRec(name, currentlyOn) {
@@ -473,6 +587,10 @@ async function pollStatus() {
     meta.textContent = `MediaMTX offline (${data.error}). Click Start Hub to launch.`;
   }
   recLine.textContent = `Native fMP4 recordings folder: ${data.recordings_dir}`;
+  const segSel = document.getElementById("segSelect");
+  if (segSel && data.segment_duration && Array.from(segSel.options).some(o => o.value === data.segment_duration)) {
+    segSel.value = data.segment_duration;
+  }
 
   const area = document.getElementById("streamsArea");
   if (!data.online) {
@@ -504,6 +622,7 @@ async function pollStatus() {
     </table>`;
   }
   refreshUrls();
+  renderRelays(data);
   renderCameras(data);
   if (currentTab === "multiview") {
     renderMultiview(false);

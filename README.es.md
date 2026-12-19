@@ -6,7 +6,7 @@
 
 **Ingeniería abierta para la producción audiovisual sobre Fedora y el ecosistema RPM.**
 
-Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · Guía para agentes IA: [AGENTS.md](AGENTS.md)
+Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · Guías paso a paso: [Vivo, Multistream y Cámaras IP](docs/guides/live-studio-hub.es.md) · [Micrófono, Audio y Shorts](docs/guides/vertical-clips-and-audio.es.md) · Guía para agentes IA: [AGENTS.md](AGENTS.md)
 
 ---
 
@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.8.0`)
+## Comandos disponibles (`v0.9.0`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -145,7 +145,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 10 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 11 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_hub_relay`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `claude_desktop_config.json`):
 
@@ -180,8 +180,15 @@ trilby hub urls cam1
 # Ver streams activos y estado de grabación
 trilby hub status
 
-# Activar/desactivar grabación nativa fMP4 sobre un stream en vivo
+# Activar/desactivar grabación nativa fMP4 y elegir tamaño de bloque (5m, 10m, 15m, 30m, 1h)
 trilby hub record cam1 on
+trilby hub segment 30m
+
+# Multistream a YouTube, Twitch, Cloudflare Stream o Kick (ffmpeg -c:v copy)
+trilby hub relay add youtube cam1 "rtmp://a.rtmp.youtube.com/live2/TU_CLAVE"
+trilby hub relay start youtube
+trilby hub relay list
+trilby hub relay stop youtube
 
 # Abrir el panel web de estudio y Multiview (http://127.0.0.1:8765)
 trilby hub ui

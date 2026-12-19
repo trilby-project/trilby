@@ -6,7 +6,7 @@
 
 **Open audiovisual engineering for Fedora and the RPM ecosystem.**
 
-Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
+Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · Step-by-Step Guides: [Live Studio & Multistream](docs/guides/live-studio-hub.md) · [Mic, Audio & Vertical Clips](docs/guides/vertical-clips-and-audio.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
 
 ---
 
@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.8.0`)
+## Available Commands (`v0.9.0`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -145,7 +145,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing all 10 Trilby tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_clip`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Zero-dependency **Model Context Protocol (MCP)** server over `stdio` (JSON-RPC 2.0) exposing all 11 Trilby tools (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_hub_relay`, `trilby_clip`) natively to any MCP-compatible AI client (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Add to your MCP client configuration (e.g. `~/.gemini/config/mcp_config.json` or `claude_desktop_config.json`):
 
@@ -180,8 +180,15 @@ trilby hub urls cam1
 # Check active streams and recording status
 trilby hub status
 
-# Toggle native fMP4 recording on a live stream
+# Toggle native fMP4 recording on a live stream & adjust block size (5m, 10m, 15m, 30m, 1h)
 trilby hub record cam1 on
+trilby hub segment 30m
+
+# Multistream to YouTube, Twitch, Cloudflare Stream, or Kick via ffmpeg -c:v copy
+trilby hub relay add youtube cam1 "rtmp://a.rtmp.youtube.com/live2/YOUR_KEY"
+trilby hub relay start youtube
+trilby hub relay list
+trilby hub relay stop youtube
 
 # Start the local studio & live Multiview web UI (http://127.0.0.1:8765)
 trilby hub ui

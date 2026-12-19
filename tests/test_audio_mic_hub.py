@@ -15,13 +15,18 @@ from trilby.cockpit_plugin import (
 )
 from trilby.extract import run_extract
 from trilby.hub import (
+    _build_relay_ffmpeg_cmd,
+    _mask_rtmp_url,
     _mask_url_credentials,
     _normalize_duration,
     _render_mediamtx_yml,
     _select_runtime,
     _validate_stream_name,
     get_cameras_data,
+    get_relays_data,
     hub_add_camera,
+    hub_relay_add,
+    hub_relay_remove,
     hub_remove_camera,
 )
 from trilby.mic import NODE_DESCRIPTION, _render_pipewire_conf
@@ -156,6 +161,8 @@ def test_cockpit_plugin_render_and_install(tmp_path: Path) -> None:
     html = render_cockpit_html()
     assert "../base1/cockpit.js" in html
     assert "Multiview Mosaic" in html
+    assert "Multistream (RTMP)" in html
+    assert "segSelect" in html
     assert "IP Cameras" in html
 
     plugin_dir = tmp_path / "trilby-hub"
@@ -165,3 +172,33 @@ def test_cockpit_plugin_render_and_install(tmp_path: Path) -> None:
 
     assert cockpit_uninstall(target_dir=plugin_dir) == 0
     assert not plugin_dir.exists()
+
+
+def test_hub_rtmp_relay_helpers_and_persistence(tmp_path: Path) -> None:
+    assert (
+        _mask_rtmp_url("rtmp://a.rtmp.youtube.com/live2/abcd-1234-efgh")
+        == "rtmp://a.rtmp.youtube.com/live2/***efgh"
+    )
+
+    cmd_aac = _build_relay_ffmpeg_cmd("/usr/bin/ffmpeg", "cam1", "rtmp://example/live/key", audio_copy=False)
+    assert "-c:v" in cmd_aac and "copy" in cmd_aac
+    assert "aac" in cmd_aac
+    assert "rtsp://127.0.0.1:8554/cam1" in cmd_aac
+
+    cmd_copy = _build_relay_ffmpeg_cmd("/usr/bin/ffmpeg", "pgm", "rtmp://example/live/key", audio_copy=True)
+    assert cmd_copy.count("copy") == 2
+
+    relays_file = tmp_path / "relays.json"
+    assert hub_relay_add("youtube", "cam1", "rtmp://a.rtmp.youtube.com/live2/secret-key-9999", relays_file=relays_file) == 0
+    items = get_relays_data(relays_file=relays_file)
+    assert len(items) == 1
+    assert items[0]["name"] == "youtube"
+    assert items[0]["stream"] == "cam1"
+    assert items[0]["url_masked"] == "rtmp://a.rtmp.youtube.com/live2/***9999"
+    assert items[0]["running"] is False
+
+    # Reject non-RTMP URL
+    assert hub_relay_add("bad", "cam1", "http://example.com/live", relays_file=relays_file) == 1
+
+    assert hub_relay_remove("youtube", relays_file=relays_file) == 0
+    assert get_relays_data(relays_file=relays_file) == []

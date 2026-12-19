@@ -18,7 +18,17 @@ from trilby.audio import run_audio
 from trilby.check import run_check
 from trilby.clip import run_clip
 from trilby.extract import run_extract
-from trilby.hub import get_hub_status_data, hub_add_camera, hub_record, hub_remove_camera
+from trilby.hub import (
+    get_hub_status_data,
+    hub_add_camera,
+    hub_record,
+    hub_relay_add,
+    hub_relay_list,
+    hub_relay_remove,
+    hub_relay_start,
+    hub_relay_stop,
+    hub_remove_camera,
+)
 from trilby.mic import mic_status
 from trilby.transcribe import run_transcribe
 
@@ -202,6 +212,29 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "trilby_hub_relay",
+        "description": (
+            "Manage RTMP multistreaming destinations (YouTube, Twitch, Cloudflare Stream, Kick) "
+            "from Trilby Hub using ffmpeg -c:v copy. Always ask user confirmation before starting a live broadcast."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["add", "start", "stop", "remove", "list"],
+                    "description": "Relay action to perform.",
+                },
+                "name": {"type": "string", "description": "Destination label (required except for 'list')."},
+                "stream": {"type": "string", "description": "Source Hub stream name (for 'add', e.g. 'cam1')."},
+                "url": {"type": "string", "description": "RTMP URL with stream key (for 'add')."},
+                "audio_copy": {"type": "boolean", "default": False, "description": "Copy audio instead of AAC encode."},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "trilby_clip",
         "description": (
             "Cut a segment and render a 1080x1920 (9:16) vertical clip for Shorts/Reels/TikTok "
@@ -351,6 +384,31 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             hub_remove_camera,
             name=str(arguments["name"]),
         )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_hub_relay":
+        action = str(arguments["action"])
+        if action == "list":
+            rc, output = _capture_call(hub_relay_list, as_json=True)
+        elif action == "add":
+            rc, output = _capture_call(
+                hub_relay_add,
+                name=str(arguments["name"]),
+                stream=str(arguments.get("stream", "cam1")),
+                url=str(arguments["url"]),
+                audio_copy=bool(arguments.get("audio_copy", False)),
+            )
+        elif action == "start":
+            rc, output = _capture_call(hub_relay_start, name=str(arguments["name"]))
+        elif action == "stop":
+            rc, output = _capture_call(hub_relay_stop, name=str(arguments["name"]))
+        elif action == "remove":
+            rc, output = _capture_call(hub_relay_remove, name=str(arguments["name"]))
+        else:
+            return {"content": [{"type": "text", "text": f"Unknown relay action: {action}"}], "isError": True}
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
             "isError": rc != 0,

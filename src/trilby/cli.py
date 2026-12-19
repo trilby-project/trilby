@@ -16,7 +16,13 @@ from trilby.hub import (
     hub_add_camera,
     hub_cameras,
     hub_record,
+    hub_relay_add,
+    hub_relay_list,
+    hub_relay_remove,
+    hub_relay_start,
+    hub_relay_stop,
     hub_remove_camera,
+    hub_set_segment,
     hub_status,
     hub_stop,
     hub_ui,
@@ -371,6 +377,41 @@ def main(argv: list[str] | None = None) -> int:
     hub_rec_p.add_argument("stream", help="Stream path name (e.g. cam1, vivo).")
     hub_rec_p.add_argument("state", choices=("on", "off"), help="Turn recording on or off.")
 
+    hub_seg_p = hub_sub.add_parser(
+        "segment",
+        help="Set fMP4 recording block duration live (e.g. 5m, 10m, 15m, 30m, 1h).",
+    )
+    hub_seg_p.add_argument("duration", help="Block duration (e.g. 5m, 10m, 15m, 30m, 1h).")
+
+    hub_rel_p = hub_sub.add_parser(
+        "relay",
+        help="Manage RTMP multistream destinations (YouTube, Twitch, Cloudflare, Kick) via ffmpeg -c:v copy.",
+    )
+    hub_rel_sub = hub_rel_p.add_subparsers(dest="relay_action", required=True)
+
+    rel_add = hub_rel_sub.add_parser("add", help="Save an RTMP destination.")
+    rel_add.add_argument("name", help="Destination label (e.g. youtube, twitch, cloudflare).")
+    rel_add.add_argument("stream", help="Source Hub stream name (e.g. cam1 or pgm).")
+    rel_add.add_argument("url", help="Full RTMP URL including stream key (rtmp://... or rtmps://...).")
+    rel_add.add_argument(
+        "--audio-copy",
+        action="store_true",
+        dest="audio_copy",
+        help="Copy audio without re-encoding to AAC (only if input is already AAC, not Opus).",
+    )
+
+    rel_start = hub_rel_sub.add_parser("start", help="Start streaming to a saved RTMP destination.")
+    rel_start.add_argument("name", help="Destination label.")
+
+    rel_stop = hub_rel_sub.add_parser("stop", help="Stop an active RTMP relay.")
+    rel_stop.add_argument("name", help="Destination label.")
+
+    rel_rm = hub_rel_sub.add_parser("remove", help="Stop and delete a saved RTMP destination.")
+    rel_rm.add_argument("name", help="Destination label.")
+
+    rel_ls = hub_rel_sub.add_parser("list", help="List configured RTMP destinations and live status.")
+    rel_ls.add_argument("--json", action="store_true", dest="relay_json", help="Output relays as JSON.")
+
     hub_ui_p = hub_sub.add_parser("ui", help="Start the local Trilby Hub studio web UI.")
     hub_ui_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     hub_ui_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765).")
@@ -540,6 +581,23 @@ def main(argv: list[str] | None = None) -> int:
             return hub_urls(args.stream)
         if args.hub_action == "record":
             return hub_record(args.stream, args.state)
+        if args.hub_action == "segment":
+            return hub_set_segment(args.duration)
+        if args.hub_action == "relay":
+            if args.relay_action == "add":
+                return hub_relay_add(
+                    name=args.name,
+                    stream=args.stream,
+                    url=args.url,
+                    audio_copy=args.audio_copy,
+                )
+            if args.relay_action == "start":
+                return hub_relay_start(args.name)
+            if args.relay_action == "stop":
+                return hub_relay_stop(args.name)
+            if args.relay_action == "remove":
+                return hub_relay_remove(args.name)
+            return hub_relay_list(as_json=args.relay_json)
         if args.hub_action == "ui":
             return hub_ui(host=args.host, port=args.port)
         if args.hub_action == "stop":

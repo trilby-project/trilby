@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "trilby_hub_record",
     "trilby_hub_add_camera",
     "trilby_hub_remove_camera",
+    "trilby_hub_relay",
     "trilby_clip",
 }
 
@@ -41,11 +42,11 @@ def test_mcp_initialize_ping_and_notification() -> None:
     assert ping_resp == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
-def test_mcp_tools_list_exposes_all_10_tools() -> None:
+def test_mcp_tools_list_exposes_all_11_tools() -> None:
     resp = _handle_request({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     assert resp is not None
     tools = resp["result"]["tools"]
-    assert len(tools) == len(TOOLS) == 10
+    assert len(tools) == len(TOOLS) == 11
     names = {t["name"] for t in tools}
     assert names == EXPECTED_TOOLS
     for tool in tools:
@@ -101,4 +102,4 @@ def test_mcp_serve_stdio_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
     assert responses[0] == {"jsonrpc": "2.0", "id": 1, "result": {}}
     assert responses[1]["error"]["code"] == -32700
     assert responses[2]["id"] == 2
-    assert len(responses[2]["result"]["tools"]) == 10
+    assert len(responses[2]["result"]["tools"]) == 11
