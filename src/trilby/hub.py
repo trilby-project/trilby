@@ -717,6 +717,7 @@ _UI_HTML = r"""<!DOCTYPE html>
   body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 20px; max-width: 1280px; margin: 0 auto; }
   header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 14px; gap: 12px; flex-wrap: wrap; }
   h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
+  .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .tabs { display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 10px; flex-wrap: wrap; }
   .tab-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 8px 14px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
   .tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -734,6 +735,7 @@ _UI_HTML = r"""<!DOCTYPE html>
   button { cursor: pointer; border: 1px solid var(--border); background: #232838; color: var(--text); padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; }
   button:hover { background: #2d3448; }
   button.rec-on { background: var(--rec); border-color: var(--rec); color: #fff; }
+  button.ok-btn { background: #15803d; border-color: #15803d; color: #fff; }
   button.danger { border-color: #7f1d1d; color: #fca5a5; }
   button.danger:hover { background: #7f1d1d; color: #fff; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -768,8 +770,14 @@ _UI_HTML = r"""<!DOCTYPE html>
       <h1>Trilby Hub</h1>
       <div class="meta" id="metaLine">Connecting to MediaMTX REST API...</div>
     </div>
-    <div class="badge"><span class="dot" id="hubDot"></span><span id="hubState">Checking</span></div>
+    <div class="header-right">
+      <button class="ok-btn" onclick="hubControl('up')">Start Hub</button>
+      <button class="danger" onclick="hubControl('stop')">Stop Hub</button>
+      <div class="badge"><span class="dot" id="hubDot"></span><span id="hubState">Checking</span></div>
+    </div>
   </header>
+
+  <div id="globalMsg" class="msg" style="margin-bottom:10px;"></div>
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio" onclick="switchTab('studio')">Studio & Streams</button>
@@ -889,6 +897,31 @@ function copyText(txt, btn) {
     btn.textContent = "Copied";
     setTimeout(() => btn.textContent = old, 1200);
   });
+}
+
+async function hubControl(action) {
+  const g = document.getElementById("globalMsg");
+  g.className = "msg";
+  g.textContent = action === "up" ? "Starting MediaMTX (Trilby Hub)..." : "Stopping Trilby Hub...";
+  try {
+    const res = await fetch("/api/hub/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action })
+    });
+    const out = await res.json();
+    if (res.ok && out.ok) {
+      g.className = "msg ok";
+      g.textContent = action === "up" ? "Trilby Hub is ONLINE." : "Trilby Hub stopped.";
+    } else {
+      g.className = "msg err";
+      g.textContent = out.error || "Command failed.";
+    }
+  } catch (e) {
+    g.className = "msg err";
+    g.textContent = String(e);
+  }
+  pollStatus();
 }
 
 async function toggleRec(name, currentlyOn) {
@@ -1163,6 +1196,19 @@ def hub_ui(host: str = "127.0.0.1", port: int = 8765) -> int:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def do_POST(self) -> None:
+            if self.path == "/api/hub/control":
+                data = self._read_json_body()
+                action = str((data or {}).get("action", "")).strip().lower()
+                if action == "up":
+                    rc = hub_up()
+                elif action == "stop":
+                    rc = hub_stop()
+                else:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "action must be 'up' or 'stop'"})
+                    return
+                self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY, {"ok": rc == 0})
+                return
+
             if self.path == "/api/record":
                 data = self._read_json_body()
                 if not data or "path" not in data or "record" not in data:
