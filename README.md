@@ -6,7 +6,7 @@
 
 **Open audiovisual engineering for Fedora and the RPM ecosystem.**
 
-Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · Step-by-Step Guides: [Live Studio & Multistream](docs/guides/live-studio-hub.md) · [Mic, Audio & Vertical Clips](docs/guides/vertical-clips-and-audio.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
+Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · **Technical Manual:** [TRILBY_MANUAL.md](docs/manual/TRILBY_MANUAL.md) · Quick Guides: [Live Studio & Multistream](docs/guides/live-studio-hub.md) · [Mic, Audio & Vertical Clips](docs/guides/vertical-clips-and-audio.md) · AI Agent Guide: [AGENTS.md](AGENTS.md)
 
 ---
 

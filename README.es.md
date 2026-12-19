@@ -6,7 +6,7 @@
 
 **Ingeniería abierta para la producción audiovisual sobre Fedora y el ecosistema RPM.**
 
-Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · Guías paso a paso: [Vivo, Multistream y Cámaras IP](docs/guides/live-studio-hub.es.md) · [Micrófono, Audio y Shorts](docs/guides/vertical-clips-and-audio.es.md) · Guía para agentes IA: [AGENTS.md](AGENTS.md)
+Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · **Manual Técnico:** [TRILBY_MANUAL.es.md](docs/manual/TRILBY_MANUAL.es.md) · Guías rápidas: [Vivo, Multistream y Cámaras IP](docs/guides/live-studio-hub.es.md) · [Micrófono, Audio y Shorts](docs/guides/vertical-clips-and-audio.es.md) · Guía para agentes IA: [AGENTS.md](AGENTS.md)
 
 ---
 
