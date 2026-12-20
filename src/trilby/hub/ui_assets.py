@@ -97,8 +97,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
       <div class="meta" id="metaLine">Connecting...</div>
     </div>
     <div class="header-right">
-      <button type="button" class="ok-btn" data-action="hub-control" data-arg="up">Start Hub</button>
-      <button type="button" class="danger" data-action="hub-control" data-arg="stop">Stop Hub</button>
+      <button type="button" id="hubToggleBtn" class="ok-btn" data-action="hub-control" data-arg="up">Start Hub</button>
       <div class="badge"><span class="dot" id="hubDot"></span><span id="hubState">Checking</span></div>
     </div>
   </header>
@@ -553,16 +552,27 @@ async function pollStatus() {
 
     const dot = document.getElementById("hubDot");
     const st = document.getElementById("hubState");
+    const toggleBtn = document.getElementById("hubToggleBtn");
     const meta = document.getElementById("metaLine");
     const recLine = document.getElementById("recDirLine");
 
     if (data.online) {
       dot.className = "dot on";
       st.textContent = "Trilby Hub is ONLINE";
+      if (toggleBtn) {
+        toggleBtn.textContent = "Stop Hub";
+        toggleBtn.className = "danger";
+        toggleBtn.dataset.arg = "stop";
+      }
       meta.textContent = `LAN: ${data.lan_ip}` + (data.tailscale_ip ? ` · Tailscale: ${data.tailscale_ip}` : "") + ` · API: ${data.api_base}`;
     } else {
       dot.className = "dot";
       st.textContent = "Trilby Hub OFFLINE";
+      if (toggleBtn) {
+        toggleBtn.textContent = "Start Hub";
+        toggleBtn.className = "ok-btn";
+        toggleBtn.dataset.arg = "up";
+      }
       meta.textContent = `MediaMTX offline (${data.error}). Click Start Hub to launch.`;
     }
     recLine.textContent = `Native fMP4 recordings folder: ${data.recordings_dir}`;
@@ -653,12 +663,17 @@ document.addEventListener("click", async (ev) => {
   if (act === "hub-control") {
     const op = btn.dataset.arg;
     const g = document.getElementById("globalMsg");
+    btn.disabled = true;
     g.className = "msg";
     g.textContent = op === "up" ? "Starting MediaMTX (Trilby Hub)..." : "Stopping Trilby Hub...";
-    const out = await Transport.hubControl(op);
-    g.className = out.ok ? "msg ok" : "msg err";
-    g.textContent = out.ok ? (op === "up" ? "Trilby Hub is ONLINE." : "Trilby Hub stopped.") : (out.error || "Failed.");
-    await pollStatus();
+    try {
+      const out = await Transport.hubControl(op);
+      g.className = out.ok ? "msg ok" : "msg err";
+      g.textContent = out.ok ? (op === "up" ? "Trilby Hub is ONLINE." : "Trilby Hub stopped.") : (out.error || "Failed.");
+      await pollStatus();
+    } finally {
+      btn.disabled = false;
+    }
     return;
   }
   if (act === "toggle-rec") {
