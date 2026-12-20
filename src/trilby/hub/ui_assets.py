@@ -424,6 +424,7 @@ function refreshUrls() {
   ];
   if (ts) {
     rows.push(["Tailscale SRT Publish", `srt://${ts}:8890?streamid=publish:${cam}&pkt_size=1316`]);
+    rows.push(["Tailscale WebRTC Preview", `http://${ts}:8889/${cam}`]);
   }
   const el = document.getElementById("urlsArea");
   el.innerHTML = rows.map(([label, val]) => `
