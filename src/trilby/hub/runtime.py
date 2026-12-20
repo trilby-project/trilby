@@ -1,0 +1,461 @@
+"""MediaMTX runtime orchestration (Podman / native), zombie-safe PID tracking, and IP caching."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+import urllib.error
+import urllib.request
+
+from trilby.hub.storage import (
+    CONFIG_DIR,
+    CONTAINER_NAME,
+    DEFAULT_API_BASE,
+    MEDIAMTX_IMAGE,
+    MEDIAMTX_YML,
+    PID_FILE,
+    atomic_write_private_text,
+    ensure_private_dir,
+    open_private_log,
+    _default_recordings_dir,
+    _load_cameras,
+    _load_relays,
+    _load_state,
+    _normalize_duration,
+    _render_mediamtx_yml,
+    _save_relays,
+    _save_state,
+    _validate_stream_name,
+)
+
+_CONTROL_LOCK = threading.Lock()
+_IP_CACHE: dict[str, tuple[float, Any]] = {}
+_IP_CACHE_TTL_SEC = 30.0
+
+
+def _api_request(
+    method: str,
+    endpoint: str,
+    body: dict[str, Any] | None = None,
+    api_base: str = DEFAULT_API_BASE,
+    timeout: float = 2.5,
+) -> tuple[int, Any]:
+    url = f"{api_base.rstrip('/')}{endpoint}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace").strip()
+        try:
+            parsed = json.loads(raw) if raw else {"error": str(exc)}
+        except json.JSONDecodeError:
+            parsed = {"error": raw or str(exc)}
+        return exc.code, parsed
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 0, {"error": str(exc)}
+
+
+def reap_children() -> None:
+    """Reap any terminated child processes of the current Python process to prevent zombies."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+            if pid == 0:
+                break
+        except ChildProcessError:
+            break
+        except OSError:
+            break
+
+
+def _pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
+    """Return True only if `pid` exists, is NOT a zombie ('Z'/'X'), and matches `expected_comm`."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    reap_children()
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.is_file():
+        try:
+            raw = proc_stat.read_text(encoding="utf-8", errors="replace")
+            rparen = raw.rfind(")")
+            if rparen != -1:
+                after = raw[rparen + 1 :].strip().split()
+                if after and after[0] in {"Z", "X", "x"}:
+                    return False
+            if expected_comm:
+                cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace")
+                comm = raw[raw.find("(") + 1 : rparen] if rparen != -1 else ""
+                if expected_comm not in cmdline and expected_comm not in comm:
+                    return False
+        except OSError:
+            return False
+        return True
+
+    # Non-Linux POSIX fallback (e.g. BSD / macOS)
+    ps_bin = shutil.which("ps")
+    if ps_bin:
+        try:
+            res = subprocess.run(
+                [ps_bin, "-p", str(pid), "-o", "state=,comm="],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if res.returncode != 0 or not res.stdout.strip():
+                return False
+            parts = res.stdout.strip().split(None, 1)
+            if parts and parts[0].upper().startswith("Z"):
+                return False
+            if expected_comm and len(parts) > 1 and expected_comm not in parts[1]:
+                return False
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return True
+
+
+def _detect_lan_ip() -> str:
+    now = time.monotonic()
+    cached = _IP_CACHE.get("lan")
+    if cached and (now - cached[0]) < _IP_CACHE_TTL_SEC:
+        return str(cached[1])
+    ip = "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+    except OSError:
+        ip = "127.0.0.1"
+    _IP_CACHE["lan"] = (now, ip)
+    return ip
+
+
+def _detect_tailscale_ip() -> str | None:
+    now = time.monotonic()
+    cached = _IP_CACHE.get("ts")
+    if cached and (now - cached[0]) < _IP_CACHE_TTL_SEC:
+        return cached[1]
+    ts = shutil.which("tailscale")
+    ip: str | None = None
+    if ts:
+        try:
+            res = subprocess.run([ts, "ip", "-4"], capture_output=True, text=True, timeout=1.5, check=False)
+            if res.returncode == 0 and res.stdout.strip():
+                ip = res.stdout.strip().splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired):
+            ip = None
+    _IP_CACHE["ts"] = (now, ip)
+    return ip
+
+
+def _select_runtime(requested: str) -> str:
+    if requested in {"podman", "native"}:
+        return requested
+    if platform.system().lower() == "linux" and shutil.which("podman"):
+        return "podman"
+    if shutil.which("mediamtx"):
+        return "native"
+    if shutil.which("podman"):
+        return "podman"
+    return "none"
+
+
+def hub_up(
+    runtime: str | None = None,
+    recordings_dir: str | None = None,
+    segment_duration: str | None = None,
+    retention: str | None = None,
+) -> int:
+    """Generate mediamtx.yml and start MediaMTX via Podman (rootless) or native binary.
+
+    Preserves previous settings from `state.json` whenever arguments are None.
+    """
+    with _CONTROL_LOCK:
+        prev_state = _load_state()
+        req_runtime = runtime if runtime is not None else str(prev_state.get("runtime_requested", "auto"))
+        eff_seg = segment_duration if segment_duration is not None else str(prev_state.get("segment_duration", "10m"))
+        eff_ret = retention if retention is not None else str(prev_state.get("retention", "0s"))
+        eff_rec_str = recordings_dir if recordings_dir is not None else prev_state.get("recordings_dir")
+
+        chosen = _select_runtime(req_runtime)
+        if chosen == "none":
+            print(
+                "ERROR: Neither 'podman' nor native 'mediamtx' binary was found.\n"
+                "On Fedora/Rocky install Podman: sudo dnf install podman\n"
+                "Or install native MediaMTX: https://github.com/bluenviron/mediamtx/releases",
+                file=sys.stderr,
+            )
+            return 1
+
+        try:
+            norm_seg = _normalize_duration(eff_seg)
+            norm_ret = _normalize_duration(eff_ret)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
+        if norm_seg == "0s":
+            print("ERROR: Segment duration must be > 0 (e.g. 5m, 10m, 15m, 30m, 1h).", file=sys.stderr)
+            return 1
+
+        rec_dir = Path(eff_rec_str).expanduser().resolve() if eff_rec_str else _default_recordings_dir()
+        ensure_private_dir(CONFIG_DIR)
+        rec_dir.mkdir(parents=True, exist_ok=True)
+
+        # Check if MediaMTX is already running
+        code, _ = _api_request("GET", "/v3/config/global/get", timeout=1.0)
+        if code == 200:
+            if segment_duration is not None or retention is not None:
+                patch_body: dict[str, Any] = {}
+                if segment_duration is not None:
+                    patch_body["recordSegmentDuration"] = norm_seg
+                if retention is not None:
+                    patch_body["recordDeleteAfter"] = norm_ret
+                _api_request("PATCH", "/v3/config/pathdefaults/patch", patch_body)
+                prev_state.update({"segment_duration": norm_seg, "retention": norm_ret})
+                _save_state(prev_state)
+                print(f"Trilby Hub is already ONLINE; applied updated settings (segment={norm_seg}, retention={norm_ret}).")
+            else:
+                print("Trilby Hub (MediaMTX) is already running on 127.0.0.1:9997.")
+            return 0
+
+        cameras = _load_cameras()
+        record_base = "/recordings" if chosen == "podman" else str(rec_dir)
+        try:
+            yml_text = _render_mediamtx_yml(record_base, norm_seg, norm_ret, cameras=cameras)
+        except ValueError as exc:
+            print(f"ERROR rendering mediamtx.yml: {exc}", file=sys.stderr)
+            return 1
+
+        atomic_write_private_text(MEDIAMTX_YML, yml_text)
+        _save_state(
+            {
+                "runtime": chosen,
+                "runtime_requested": req_runtime,
+                "recordings_dir": str(rec_dir),
+                "segment_duration": norm_seg,
+                "retention": norm_ret,
+                "config_file": str(MEDIAMTX_YML),
+            }
+        )
+
+        if chosen == "podman":
+            podman = shutil.which("podman")
+            if not podman:
+                print("ERROR: 'podman' not found.", file=sys.stderr)
+                return 1
+            subprocess.run([podman, "rm", "-f", CONTAINER_NAME], capture_output=True, check=False)
+            # Fall back to :latest already cached locally if pinned tag isn't pulled and network is offline
+            img_to_run = MEDIAMTX_IMAGE
+            inspect_pinned = subprocess.run([podman, "image", "exists", img_to_run], capture_output=True, check=False)
+            if inspect_pinned.returncode != 0:
+                fallback_latest = "docker.io/bluenviron/mediamtx:latest"
+                if subprocess.run([podman, "image", "exists", fallback_latest], capture_output=True, check=False).returncode == 0:
+                    img_to_run = fallback_latest
+
+            print(f"==> Starting MediaMTX via rootless Podman ({img_to_run})...")
+            cmd = [
+                podman,
+                "run",
+                "-d",
+                "--name",
+                CONTAINER_NAME,
+                "--network=host",
+                "--security-opt",
+                "label=disable",
+                "-v",
+                f"{MEDIAMTX_YML}:/mediamtx.yml:ro",
+                "-v",
+                f"{rec_dir}:/recordings:rw",
+                img_to_run,
+                "/mediamtx.yml",
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                if res.stderr:
+                    print(res.stderr.strip(), file=sys.stderr)
+                return res.returncode
+        else:
+            mtx = shutil.which("mediamtx")
+            if not mtx:
+                print("ERROR: native 'mediamtx' binary not found in PATH.", file=sys.stderr)
+                return 1
+            log_file = CONFIG_DIR / "mediamtx.log"
+            print(f"==> Starting native MediaMTX ({mtx})...")
+            with open_private_log(log_file) as lf:
+                proc = subprocess.Popen(
+                    [mtx, str(MEDIAMTX_YML)],
+                    stdout=lf,
+                    stderr=lf,
+                    start_new_session=True,
+                )
+            atomic_write_private_text(PID_FILE, str(proc.pid))
+
+        for _ in range(15):
+            c, _ = _api_request("GET", "/v3/config/global/get", timeout=1.0)
+            if c == 200:
+                print(f"Trilby Hub is ONLINE ({chosen}).")
+                print(f"  Recordings (fMP4, {norm_seg} segments): {rec_dir}")
+                print("  Next: run `trilby hub urls cam1` or `trilby hub ui`")
+                return 0
+            time.sleep(0.3)
+
+        print(
+            "WARN: MediaMTX started, but API 127.0.0.1:9997 did not respond within 4.5s.\n"
+            f"Check logs ({'podman logs ' + CONTAINER_NAME if chosen == 'podman' else str(CONFIG_DIR / 'mediamtx.log')}).",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def hub_stop() -> int:
+    """Stop MediaMTX cleanly (Podman container and/or native PID) and terminate active RTMP relays."""
+    with _CONTROL_LOCK:
+        stopped = False
+
+        if shutil.which("podman"):
+            res = subprocess.run(
+                ["podman", "rm", "-f", CONTAINER_NAME],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode == 0:
+                print(f"Stopped Podman container '{CONTAINER_NAME}'.")
+                stopped = True
+
+        if PID_FILE.is_file():
+            try:
+                pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+                if _pid_alive(pid, expected_comm="mediamtx"):
+                    os.kill(pid, signal.SIGTERM)
+                    print(f"Sent SIGTERM to native MediaMTX (PID {pid}).")
+                    stopped = True
+            except (ValueError, ProcessLookupError, PermissionError, OSError):
+                pass
+            PID_FILE.unlink(missing_ok=True)
+
+        if not stopped:
+            print("Trilby Hub was not running.")
+
+        relays = _load_relays()
+        changed = False
+        for rname, rcfg in relays.items():
+            rpid = rcfg.get("pid")
+            if _pid_alive(rpid, expected_comm="ffmpeg"):
+                with contextlib.suppress(OSError):
+                    os.kill(int(rpid), signal.SIGTERM)
+                    print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
+            if rpid is not None:
+                rcfg["pid"] = None
+                changed = True
+        if changed:
+            _save_relays(relays)
+        reap_children()
+        return 0
+
+
+def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> int:
+    """Update fMP4 recording segment duration (e.g. 5m, 10m, 15m, 30m, 1h) live and persistently."""
+    try:
+        norm = _normalize_duration(segment_duration)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if norm == "0s":
+        print("ERROR: Segment duration must be > 0 (e.g. 5m, 10m, 15m, 30m, 1h).", file=sys.stderr)
+        return 1
+
+    state = _load_state()
+    state["segment_duration"] = norm
+    _save_state(state)
+
+    code, resp = _api_request(
+        "PATCH",
+        "/v3/config/pathdefaults/patch",
+        {"recordSegmentDuration": norm},
+        api_base=api_base,
+    )
+    if code in (200, 201):
+        print(f"fMP4 recording block size updated live to: {norm}")
+        return 0
+    if code == 0:
+        print(f"fMP4 recording block size saved as: {norm} (applies on next `trilby hub up`).")
+        return 0
+    print(f"WARN: Saved {norm}, but MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
+    return 1
+
+
+def build_stream_urls(stream_name: str = "cam1") -> dict[str, Any]:
+    clean_stream = _validate_stream_name(stream_name)
+    lan_ip = _detect_lan_ip()
+    ts_ip = _detect_tailscale_ip()
+
+    def _for_host(host: str) -> dict[str, str]:
+        return {
+            "srt_publish": f"srt://{host}:8890?streamid=publish:{clean_stream}&pkt_size=1316",
+            "srt_read": f"srt://{host}:8890?streamid=read:{clean_stream}",
+            "rtsp_read": f"rtsp://{host}:8554/{clean_stream}",
+            "rtmp_publish": f"rtmp://{host}:1935/{clean_stream}",
+            "webrtc_preview": f"http://{host}:8889/{clean_stream}",
+            "webrtc_publish": f"http://{host}:8889/{clean_stream}/publish",
+        }
+
+    result: dict[str, Any] = {
+        "stream": clean_stream,
+        "lan_ip": lan_ip,
+        "lan": _for_host(lan_ip),
+        "obs_local_rtsp": f"rtsp://127.0.0.1:8554/{clean_stream}",
+    }
+    if ts_ip:
+        result["tailscale_ip"] = ts_ip
+        result["tailscale"] = _for_host(ts_ip)
+    return result
+
+
+def hub_urls(stream_name: str = "cam1") -> int:
+    try:
+        u = build_stream_urls(stream_name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    lan = u["lan"]
+    print(f"Trilby Hub URLs for stream '{u['stream']}' (LAN IP: {u['lan_ip']})")
+    print("=" * 68)
+    print(f"  SRT Publish (OBS / mobile):  {lan['srt_publish']}")
+    print(f"  RTMP Publish:                {lan['rtmp_publish']}")
+    print(f"  OBS Local Read (RTSP):       {u['obs_local_rtsp']}")
+    print(f"  OBS Network Read (SRT):      {lan['srt_read']}")
+    print(f"  WebRTC Browser Preview:      {lan['webrtc_preview']}")
+    print(f"  WebRTC Browser Publish*:     {lan['webrtc_publish']}")
+    print("  (*Mobile browsers require HTTPS for camera/mic over LAN, e.g. via Tailscale cert)")
+    if "tailscale" in u:
+        ts = u["tailscale"]
+        print(f"\nTailscale ({u['tailscale_ip']}):")
+        print(f"  SRT Publish (remote):        {ts['srt_publish']}")
+        print(f"  WebRTC Preview (remote):     {ts['webrtc_preview']}")
+    return 0

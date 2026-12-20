@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.9.0`)
+## Comandos disponibles (`v0.9.2`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -89,7 +89,7 @@ trilby transcribe "/home/user/Vídeos/video.json" --max-words 4
 Para subtítulos estáticos `.srt` o rutas personalizadas, indicá el flag explícito (`--srt`, `--json` o `--ass`).
 
 ### 3. `trilby audio`
-Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~20 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
+Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rust, licencia MIT/Apache-2.0, ~35 MB, sin PyTorch) + perfiles de tono en FFmpeg (`-16 LUFS`):
 
 - **`raw`**: solo DeepFilterNet (limpio, sin EQ ni compresión).
 - **`natural`** *(por defecto)*: `highpass 70 Hz` + compresión suave + `loudnorm -16 LUFS` (voz limpia y fiel).
@@ -97,7 +97,7 @@ Limpieza local de ruido de voz mediante **DeepFilterNet** (binario nativo en Rus
 - **`radio`**: cuerpo fuerte de locución (`+7 dB` en 120 Hz, `+2.5 dB` en 220 Hz, `-3 dB` en 4.5 kHz) + compresión + `-16 LUFS`.
 - **`compare`**: genera los 4 perfiles sobre el mismo tramo para elegir con el oído.
 
-Instalar DeepFilterNet (una sola vez, ~20 MB):
+Instalar DeepFilterNet (una sola vez, ~35 MB):
 
 ```bash
 trilby audio --install-env

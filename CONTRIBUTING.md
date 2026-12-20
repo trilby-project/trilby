@@ -42,7 +42,7 @@ Thank you for your interest in contributing to **Trilby**. To keep the codebase 
 
 ```bash
 # Run pytest using uv (zero global installs required)
-uv run --with pytest pytest -v
+PYTHONPATH=src uv run --no-project --with pytest pytest -v
 
 # Or with system pytest on Fedora
 PYTHONPATH=src pytest -v

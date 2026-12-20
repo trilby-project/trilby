@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 from trilby.audio import run_audio
+from trilby.encoders import select_h264_video_args
 from trilby.transcribe import _escape_ffmpeg_filter_path, build_ass, run_transcribe
 
 
@@ -27,15 +28,16 @@ def _build_layout_filter(
     When `sharpen` is None, defaults to 0.35 (Contrast Adaptive Sharpening) for `crop`
     (which upscales 607x1080 -> 1080x1920) and 0.0 for `blur`.
     """
-    ass_suffix = f",ass='{_escape_ffmpeg_filter_path(ass_path)}'" if ass_path else ""
+    ass_suffix = f",ass={_escape_ffmpeg_filter_path(ass_path)}" if ass_path else ""
     strength = (0.35 if layout == "crop" else 0.0) if sharpen is None else max(0.0, min(1.0, float(sharpen)))
     cas_suffix = f",cas=strength={strength:.2f}" if strength > 0.0 else ""
 
     if layout == "blur":
+        # Downscale background 4x before Gaussian blur -> identical visual blur at ~4x lower CPU cost
         expr = (
             "[0:v]split=2[bg][fg];"
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,gblur=sigma=28,eq=brightness=-0.08[bgf];"
+            "[bg]scale=270:480:force_original_aspect_ratio=increase,"
+            "crop=270:480,gblur=sigma=7,eq=brightness=-0.08,scale=1080:1920:flags=bilinear[bgf];"
             f"[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos{cas_suffix}[fgf];"
             f"[bgf][fgf]overlay=(W-w)/2:(H-h)/2,setsar=1{ass_suffix}[vout]"
         )
@@ -86,6 +88,9 @@ def run_clip(
     else:
         tag = _safe_tag(start)
         out = src.with_name(f"{src.stem}_clip_{tag}s.mp4")
+    if out == src:
+        print("ERROR: Output path cannot overwrite the input video.", file=sys.stderr)
+        return 1
     out.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="trilby-clip-") as tmp_str:
@@ -104,11 +109,12 @@ def run_clip(
 
         if clean_audio:
             print(f"==> [clip] Cleaning clip audio with DeepFilterNet (tone={audio_tone}, atten={atten_lim} dB)...")
-            cleaned_mp3 = tmp / "cleaned.mp3"
+            # Output lossless WAV so final MP4 encode only compresses to AAC once (zero MP3->AAC double loss)
+            cleaned_wav = tmp / "cleaned.wav"
             rc = run_audio(
                 input_file=str(src),
                 tone=audio_tone,
-                output_path=str(cleaned_mp3),
+                output_path=str(cleaned_wav),
                 start=start,
                 duration=duration,
                 atten_lim=atten_lim,
@@ -116,7 +122,7 @@ def run_clip(
             )
             if rc != 0:
                 return rc
-            audio_input_for_final = cleaned_mp3
+            audio_input_for_final = cleaned_wav
 
         if subs:
             # Transcribe either the cleaned audio or a temporary cut WAV of the segment
@@ -143,9 +149,13 @@ def run_clip(
                         "1",
                         str(transcribe_src),
                     ],
+                    capture_output=True,
+                    text=True,
                     check=False,
                 )
                 if res_a.returncode != 0:
+                    if res_a.stderr:
+                        print(res_a.stderr.strip(), file=sys.stderr)
                     return res_a.returncode
 
             seg_json = tmp / "segments.json"
@@ -159,7 +169,11 @@ def run_clip(
             if rc != 0:
                 return rc
 
-            segments = json.loads(seg_json.read_text(encoding="utf-8"))
+            try:
+                segments = json.loads(seg_json.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"ERROR reading transcription JSON: {exc}", file=sys.stderr)
+                return 1
             ass_file = tmp / "vertical.ass"
             ass_file.write_text(
                 build_ass(
@@ -174,7 +188,9 @@ def run_clip(
             print(f"==> [clip] Built vertical safe-zone .ass subtitles ({max_words} words/block).")
 
         # Step 2: Single-pass 1080x1920 video encode (+ optional .ass burn + optional cleaned audio)
-        flag, filter_expr = _build_layout_filter(layout, ass_file, sharpen=sharpen)
+        # Run with cwd=tmp and relative Path("vertical.ass") so special chars in TMPDIR never break libass
+        rel_ass = Path("vertical.ass") if ass_file is not None else None
+        flag, filter_expr = _build_layout_filter(layout, rel_ass, sharpen=sharpen)
         cmd = [ffmpeg_bin, "-y", "-v", "warning", "-stats", *trim_args, "-i", str(src)]
 
         if audio_input_for_final is not None:
@@ -192,11 +208,9 @@ def run_clip(
         else:
             cmd.extend(["-map", "0:a:0?"])
 
+        video_args = select_h264_video_args(ffmpeg_bin)
         cmd.extend([
-            "-c:v", "libx264",
-            "-crf", "18",
-            "-preset", "veryfast",
-            "-pix_fmt", "yuv420p",
+            *video_args,
             "-c:a", "aac",
             "-b:a", "192k",
             "-movflags", "+faststart",
@@ -205,7 +219,9 @@ def run_clip(
         ])
 
         print(f"==> [clip] Rendering 1080x1920 ({layout}) -> {out}")
-        res = subprocess.run(cmd, check=False)
+        res = subprocess.run(cmd, cwd=str(tmp), capture_output=True, text=True, check=False)
+        if res.returncode != 0 and res.stderr:
+            print(res.stderr.strip(), file=sys.stderr)
         if res.returncode == 0:
             print(f"Vertical clip saved to: {out}")
         return res.returncode

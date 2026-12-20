@@ -15,7 +15,8 @@ import platform
 import shutil
 import subprocess
 import sys
-import urllib.request
+
+from trilby.encoders import download_verified_binary
 
 TRILBY_DATA_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
@@ -41,6 +42,9 @@ _LADSPA_URLS = {
     ),
 }
 
+_LADSPA_SHA256 = {
+    "x86_64": "2ca3205c2911d389604a826a240e745597d50252b5cab81c8248252b335e2236",
+}
 # Each EQ stage: (node_name, pipewire_builtin_label, control_dict)
 _EQ_PRESETS: dict[str, list[tuple[str, str, dict[str, float]]]] = {
     "raw": [],
@@ -140,17 +144,24 @@ def _render_pipewire_conf(plugin_path: Path, atten_lim: int, tone: str = "raw") 
 
 
 def install_mic_plugin() -> int:
-    """Download the DeepFilterNet LADSPA plugin (.so) for PipeWire."""
+    """Download and verify the DeepFilterNet LADSPA plugin (.so) for PipeWire."""
+    if platform.system() != "Linux":
+        print("ERROR: 'trilby mic' requires Linux + PipeWire.", file=sys.stderr)
+        return 1
     arch = platform.machine()
     url = _LADSPA_URLS.get(arch)
     if not url:
         print(f"ERROR: Unsupported architecture '{arch}' for DeepFilterNet LADSPA.", file=sys.stderr)
         return 1
 
-    LADSPA_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"==> Downloading DeepFilterNet LADSPA plugin v0.5.6 ({arch})...")
+    print(f"==> Downloading DeepFilterNet LADSPA plugin v0.5.6 ({arch}, ~50 MB)...")
     try:
-        urllib.request.urlretrieve(url, LADSPA_SO)
+        download_verified_binary(
+            url,
+            LADSPA_SO,
+            expected_sha256=_LADSPA_SHA256.get(arch),
+            executable=False,
+        )
     except Exception as exc:
         print(f"ERROR downloading LADSPA plugin: {exc}", file=sys.stderr)
         return 1

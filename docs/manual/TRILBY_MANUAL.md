@@ -1,6 +1,6 @@
 > **English** | [Español](TRILBY_MANUAL.es.md)
 
-# Trilby Technical Reference Manual (`v0.9.0`)
+# Trilby Technical Reference Manual (`v0.9.2`)
 
 **Open audiovisual engineering, broadcast ingest, and AI/MCP automation for Fedora and the RPM ecosystem.**
 
@@ -86,7 +86,7 @@ Trilby is structured in three decoupled layers built on permissive open-source f
 | RTMP relay logs (`<destination>.log`) | `~/.config/trilby/hub/relays/` |
 | PipeWire virtual microphone filter | `~/.config/pipewire/pipewire.conf.d/99-trilby-clean-mic.conf` |
 | Isolated `faster-whisper` Python 3.12 runtime | `~/.local/share/trilby/envs/transcribe/` |
-| Standalone `deep-filter` Rust binary (~20 MB) | `~/.local/share/trilby/bin/deep-filter` |
+| Standalone `deep-filter` Rust binary (~35 MB) | `~/.local/share/trilby/bin/deep-filter` |
 | DeepFilterNet LADSPA plugin for PipeWire | `~/.local/share/trilby/ladspa/libdeep_filter_ladspa.so` |
 | Native Cockpit plugin (user / system) | `~/.local/share/cockpit/trilby-hub/` or `/usr/share/cockpit/trilby-hub/` |
 | Default `fMP4` recordings folder | `~/Videos/TrilbyHub/` (or `~/Vídeos/TrilbyHub/`) |
@@ -139,7 +139,7 @@ trilby transcribe "/home/user/Videos/video.mp4" [options]
 ---
 
 ### 3.3 `trilby audio`
-Local voice noise suppression powered by **DeepFilterNet v0.5.6** (native Rust musl binary, ~20 MB, MIT/Apache-2.0, zero PyTorch) combined with FFmpeg broadcast tone chains normalized to **`-16 LUFS`** (`TP=-1.5 dB`, `LRA=9`).
+Local voice noise suppression powered by **DeepFilterNet v0.5.6** (native Rust musl binary, ~35 MB, MIT/Apache-2.0, zero PyTorch) combined with FFmpeg broadcast tone chains normalized to **`-16 LUFS`** (`TP=-1.5 dB`, `LRA=9`).
 
 ```bash
 trilby audio --install-env
@@ -211,6 +211,7 @@ trilby hub stop
 
 - **Crash-resilient `fMP4`:** MediaMTX writes `fMP4` fragments every `1s` (`recordPartDuration: 1s`) grouped into segments (`recordSegmentDuration`, default `10m`, changeable live via `trilby hub segment` or UI dropdown). A power outage loses at most ~1 second instead of corrupting the entire file.
 - **Decoupled lifecycle:** Stopping `trilby hub ui` (`Ctrl+C`) does **not** stop MediaMTX or active recordings. Running `trilby hub stop` cleanly stops MediaMTX **and** terminates all active RTMP relay processes.
+- **Web panel security (`:8765`):** every control action requires a per-session random token embedded in the page (`X-Trilby-Token`), a `Content-Type: application/json` body, and an allowed `Host`/`Origin`; responses carry a strict Content-Security-Policy. Configuration files under `~/.config/trilby/hub/` are owner-only (`0700`/`0600`). With `--host 0.0.0.0` the panel is only served at the one-time URL `http://<lan-ip>:8765/?key=...` printed in the console (new key on every start); anyone holding that URL can control the Hub, so prefer Cockpit (`:9090`, authenticated), Tailscale, or an SSH tunnel for remote access.
 
 #### IP Cameras (RTSP / SRT / RTMP / HTTP Pull)
 ```bash

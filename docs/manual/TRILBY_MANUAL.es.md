@@ -1,6 +1,6 @@
 > [English](TRILBY_MANUAL.md) | **Español**
 
-# Manual Técnico de Referencia de Trilby (`v0.9.0`)
+# Manual Técnico de Referencia de Trilby (`v0.9.2`)
 
 **Ingeniería audiovisual abierta, ingesta broadcast y automatización con IA/MCP para Fedora y el ecosistema RPM.**
 
@@ -80,16 +80,16 @@ Trilby se organiza en tres capas desacopladas construidas sobre componentes open
 
 ### Rutas del Sistema (XDG)
 
-| Uso | Ruta |
-| :--- | :--- |
-| Configuración del Hub (`mediamtx.yml`, `state.json`, `cameras.json`, `relays.json`) | `~/.config/trilby/hub/` |
-| Logs de cada destino RTMP (`<destino>.log`) | `~/.config/trilby/hub/relays/` |
-| Filtro de micrófono virtual en PipeWire | `~/.config/pipewire/pipewire.conf.d/99-trilby-clean-mic.conf` |
-| Entorno Python 3.12 aislado de `faster-whisper` | `~/.local/share/trilby/envs/transcribe/` |
-| Binario nativo Rust `deep-filter` (~20 MB) | `~/.local/share/trilby/bin/deep-filter` |
-| Plugin LADSPA de DeepFilterNet para PipeWire | `~/.local/share/trilby/ladspa/libdeep_filter_ladspa.so` |
-| Plugin nativo de Cockpit (usuario / sistema) | `~/.local/share/cockpit/trilby-hub/` o `/usr/share/cockpit/trilby-hub/` |
-| Carpeta de grabaciones `fMP4` por defecto | `~/Vídeos/TrilbyHub/` (o `~/Videos/TrilbyHub/`) |
+| Uso                                                                                 | Ruta                                                                    |
+| :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| Configuración del Hub (`mediamtx.yml`, `state.json`, `cameras.json`, `relays.json`) | `~/.config/trilby/hub/`                                                 |
+| Logs de cada destino RTMP (`<destino>.log`)                                         | `~/.config/trilby/hub/relays/`                                          |
+| Filtro de micrófono virtual en PipeWire                                             | `~/.config/pipewire/pipewire.conf.d/99-trilby-clean-mic.conf`           |
+| Entorno Python 3.12 aislado de `faster-whisper`                                     | `~/.local/share/trilby/envs/transcribe/`                                |
+| Binario nativo Rust `deep-filter` (~35 MB)                                          | `~/.local/share/trilby/bin/deep-filter`                                 |
+| Plugin LADSPA de DeepFilterNet para PipeWire                                        | `~/.local/share/trilby/ladspa/libdeep_filter_ladspa.so`                 |
+| Plugin nativo de Cockpit (usuario / sistema)                                        | `~/.local/share/cockpit/trilby-hub/` o `/usr/share/cockpit/trilby-hub/` |
+| Carpeta de grabaciones `fMP4` por defecto                                           | `~/Vídeos/TrilbyHub/` (o `~/Videos/TrilbyHub/`)                         |
 
 ---
 
@@ -139,7 +139,7 @@ trilby transcribe "/home/user/Vídeos/video.mp4" [opciones]
 ---
 
 ### 3.3 `trilby audio`
-Supresión de ruido vocal local con **DeepFilterNet v0.5.6** (binario nativo Rust musl de ~20 MB, MIT/Apache-2.0, sin PyTorch) + cadena broadcast de FFmpeg normalizada a **`-16 LUFS`** (`TP=-1.5 dB`, `LRA=9`).
+Supresión de ruido vocal local con **DeepFilterNet v0.5.6** (binario nativo Rust musl de ~35 MB, MIT/Apache-2.0, sin PyTorch) + cadena broadcast de FFmpeg normalizada a **`-16 LUFS`** (`TP=-1.5 dB`, `LRA=9`).
 
 ```bash
 trilby audio --install-env
@@ -211,6 +211,7 @@ trilby hub stop
 
 - **`fMP4` resistente a cortes:** MediaMTX escribe fragmentos cada `1s` (`recordPartDuration: 1s`) agrupados en bloques (`recordSegmentDuration`, por defecto `10m`, modificable en vivo con `trilby hub segment` o el selector de la UI). Ante un corte de luz se pierde como máximo ~1 segundo sin corromper el archivo.
 - **Ciclo de vida desacoplado:** cerrar `trilby hub ui` con `Ctrl+C` **no** detiene MediaMTX ni corta grabaciones. Correr `trilby hub stop` apaga MediaMTX **y** detiene limpiamente todos los relays RTMP activos.
+- **Seguridad del panel web (`:8765`):** cada acción de control exige un token aleatorio por sesión incrustado en la página (`X-Trilby-Token`), un cuerpo `Content-Type: application/json` y un `Host`/`Origin` permitido; las respuestas llevan una Content-Security-Policy estricta. Los archivos de configuración en `~/.config/trilby/hub/` son solo del dueño (`0700`/`0600`). Con `--host 0.0.0.0` el panel solo se sirve en la URL `http://<ip-lan>:8765/?key=...` que se imprime en consola (clave nueva en cada arranque); quien tenga esa URL controla el Hub, así que para acceso remoto preferí Cockpit (`:9090`, con login), Tailscale o un túnel SSH.
 
 #### Cámaras IP (Pull RTSP / SRT / RTMP / HTTP)
 ```bash

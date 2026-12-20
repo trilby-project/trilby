@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.9.0
+Version:        0.9.2
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -18,6 +18,8 @@ Requires:       python3 >= 3.10
 Recommends:     ffmpeg-free
 Recommends:     pipewire-utils
 Recommends:     podman
+Recommends:     libva-utils
+Recommends:     v4l-utils
 
 %description
 Trilby is an open audiovisual production, broadcast ingest, and AI/MCP
@@ -58,10 +60,18 @@ fi
 
 %files -f %{pyproject_files}
 %license LICENSE
-%doc README.md README.es.md AGENTS.md docs/MANIFESTO.md docs/MANIFESTO.es.md
+%doc README.md README.es.md AGENTS.md CONTRIBUTING.md CONTRIBUTING.es.md
+%doc docs/MANIFESTO.md docs/MANIFESTO.es.md docs/guides docs/manual
 %{_bindir}/trilby
 
 %changelog
+* Sat Dec 19 2026 Trilby Project <trilbynews@gmail.com> - 0.9.2-1
+- Split hub into focused modules with a single shared XSS-free UI for :8765 and Cockpit
+- Harden web panel (CSRF token, Host/Origin checks, CSP, body limits) and private config storage (0700/0600, atomic writes)
+- Prevent MediaMTX YAML injection, mask stream keys and URL tokens, reap zombie relay processes
+- Verify SHA-256 of downloaded DeepFilterNet binaries; libopenh264 fallback for ffmpeg-free
+- Fix audio --keep-video trimming, subtitle burn on paths with quotes/brackets, MCP stdout isolation
+- Add security and regression test suite
 * Sat Dec 19 2026 Trilby Project <trilbynews@gmail.com> - 0.9.0-1
 - Add RTMP multistreaming (trilby hub relay), live fMP4 block size selector, and step-by-step user guides
 * Wed Dec 16 2026 Trilby Project <trilbynews@gmail.com> - 0.8.0-1

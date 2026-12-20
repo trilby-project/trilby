@@ -15,24 +15,35 @@ This file defines the technical context, available CLI commands, and mandatory e
 
 ```text
 trilby/
+├── .github/workflows/ci.yml # pytest (Python 3.10–3.13) + Fedora RPM build
 ├── docs/
-│   ├── MANIFESTO.md         # Official public manifesto (English)
-│   └── MANIFESTO.es.md      # Official public manifesto (Spanish)
+│   ├── MANIFESTO.md / .es.md
+│   ├── guides/              # Step-by-step quick guides (EN/ES)
+│   └── manual/              # Full Technical Reference Manual (EN/ES)
 ├── src/trilby/
 │   ├── __init__.py          # Package version
 │   ├── __main__.py          # Entry point (`python3 -m trilby`)
 │   ├── cli.py               # Argument parser and ANSI/JSON output
 │   ├── check.py             # Read-only system diagnostics (`trilby check`)
+│   ├── encoders.py          # FFmpeg encoder probing (libx264 → libopenh264 fallback) + verified downloads
 │   ├── transcribe.py        # Transcription + .ass/.srt subtitles + --burn
 │   ├── audio.py             # Voice cleanup + FFmpeg tone presets (`trilby audio`)
 │   ├── extract.py           # Audio track extraction (`trilby extract`)
 │   ├── mic.py               # Real-time PipeWire virtual mic (`trilby mic`)
 │   ├── mcp.py               # Zero-dependency MCP server over stdio (`trilby mcp`)
-│   ├── hub.py               # MediaMTX broadcast ingest & web UI (`trilby hub`)
-│   └── clip.py              # Vertical 9:16 Shorts/Reels clip generator (`trilby clip`)
+│   ├── clip.py              # Vertical 9:16 Shorts/Reels clip generator (`trilby clip`)
+│   ├── cockpit_plugin.py    # Native Cockpit plugin installer (`trilby hub cockpit`)
+│   └── hub/                 # MediaMTX broadcast ingest (`trilby hub`)
+│       ├── storage.py       # Private config (0700/0600), atomic writes, URL validation, YAML rendering, secret masking
+│       ├── runtime.py       # up/stop, Podman/native runtime, PID/zombie handling, LAN/Tailscale URLs
+│       ├── streams.py       # Status, recording, IP cameras, RTMP relays (multistream)
+│       ├── http_ui.py       # Local web panel :8765 (token + Host/Origin checks, CSP)
+│       └── ui_assets.py     # Single shared HTML + studio.js for :8765 and Cockpit :9090
+├── tests/                   # pytest suite (offline, no network)
+├── trilby.spec              # Fedora RPM / COPR spec
 ├── pyproject.toml
-├── README.md                # English README
-├── README.es.md             # Spanish README
+├── README.md / README.es.md
+├── CONTRIBUTING.md / CONTRIBUTING.es.md
 └── LICENSE
 ```
 
@@ -70,10 +81,10 @@ trilby transcribe "/home/user/Videos/video.mp4" --burn
 ```
 
 ### `trilby audio`
-Local voice noise suppression via **DeepFilterNet** (standalone Rust binary, ~20 MB) + FFmpeg tone presets (`raw`, `natural` default, `warm`, `radio`, or `compare` to render all 4).
+Local voice noise suppression via **DeepFilterNet** (standalone Rust binary, ~35 MB) + FFmpeg tone presets (`raw`, `natural` default, `warm`, `radio`, or `compare` to render all 4).
 
 ```bash
-# Install DeepFilterNet once (~20 MB)
+# Install DeepFilterNet once (~35 MB)
 trilby audio --install-env
 
 # Clean audio or compare all 4 tone presets on a 15-second clip
@@ -100,7 +111,7 @@ trilby mic off
 ```
 
 ### `trilby mcp`
-Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, and `trilby_clip` to any MCP client.
+Zero-dependency JSON-RPC 2.0 MCP server over `stdio` exposing 11 tools — `trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_hub_relay`, and `trilby_clip` — to any MCP client. Supports protocol versions `2024-11-05` and `2025-03-26`.
 
 ```bash
 trilby mcp
@@ -110,10 +121,16 @@ trilby mcp
 Portable broadcast ingest controller and local studio web UI over MediaMTX (`127.0.0.1:9997` REST API, `Podman` rootless or native binary, native `fMP4` segmented recording).
 
 ```bash
-trilby hub up [--runtime auto|podman|native] [--segment 10m]
+trilby hub up [--runtime auto|podman|native] [--segment 10m] [--retention 7d]
 trilby hub status [--json]
 trilby hub urls [cam1]
 trilby hub record <stream> on|off
+trilby hub segment 5m|10m|15m|30m|1h
+trilby hub add <name> <rtsp-url> [--record] [--retention 7d]
+trilby hub remove <name>
+trilby hub cameras [--json]
+trilby hub relay add|start|stop|remove|list ...
+trilby hub cockpit install|uninstall|status
 trilby hub ui [--port 8765]
 trilby hub stop
 ```

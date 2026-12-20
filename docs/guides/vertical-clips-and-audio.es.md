@@ -26,7 +26,7 @@ Elegí **`Trilby Clean Mic`** como entrada de audio en OBS (*Captura de entrada 
 ---
 
 ## 2. Limpieza de voz en posproducción (`trilby audio`)
-Instalá DeepFilterNet una sola vez (~20 MB, binario nativo Rust sin PyTorch):
+Instalá DeepFilterNet una sola vez (~35 MB, binario nativo Rust sin PyTorch):
 ```bash
 trilby audio --install-env
 ```

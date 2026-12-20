@@ -15,7 +15,7 @@ trilby hub cockpit install
 ```
 Abrí **`https://localhost:9090/trilby-hub`**, hacé clic en **Start Hub** y listo. **No** hace falta abrir `trilby hub ui` en una terminal.
 
-### Opción B — Panel web independiente (sin Cockpit / FreeBSD)
+### Opción B — Panel web independiente (sin Cockpit / cualquier sistema tipo UNIX)
 ```bash
 trilby hub ui
 ```

@@ -42,7 +42,7 @@ Gracias por tu interés en contribuir a **Trilby**. Para mantener el código liv
 
 ```bash
 # Correr pytest con uv (sin instalar nada globalmente)
-uv run --with pytest pytest -v
+PYTHONPATH=src uv run --no-project --with pytest pytest -v
 
 # O con pytest del sistema en Fedora
 PYTHONPATH=src pytest -v

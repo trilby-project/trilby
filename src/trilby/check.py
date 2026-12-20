@@ -162,9 +162,12 @@ def check_audio() -> list[CheckResult]:
         code, out, _ = _run(["pw-metadata", "-n", "settings"])
         if code == 0:
             m_rate = re.search(r"clock\.rate'\s+value:'(\d+)'", out)
+            m_force_r = re.search(r"clock\.force-rate'\s+value:'(\d+)'", out)
             m_quant = re.search(r"clock\.quantum'\s+value:'(\d+)'", out)
             m_force_q = re.search(r"clock\.force-quantum'\s+value:'(\d+)'", out)
-            if m_rate:
+            if m_force_r and int(m_force_r.group(1)) > 0:
+                rate = int(m_force_r.group(1))
+            elif m_rate:
                 rate = int(m_rate.group(1))
             if m_force_q and int(m_force_q.group(1)) > 0:
                 quantum = int(m_force_q.group(1))
@@ -228,11 +231,11 @@ def check_gpu_and_codecs() -> list[CheckResult]:
                     desc = line.split(": ", 1)[1] if ": " in line else line
                     gpu_lines.append(desc)
                     low = desc.lower()
-                    if "amd" in low or "ati" in low or "radeon" in low:
+                    if re.search(r"\b(?:amd|ati|radeon)\b", low):
                         has_amd = True
-                    if "intel" in low:
+                    if re.search(r"\bintel\b", low):
                         has_intel = True
-                    if "nvidia" in low:
+                    if re.search(r"\bnvidia\b", low):
                         has_nvidia = True
 
     results.append(
@@ -735,9 +738,9 @@ def check_automation_and_mcp() -> list[CheckResult]:
             CheckResult(
                 category="Automatización & MCP",
                 name="Runtime MCP (Python)",
-                status="INFO",
-                detail="Ni 'mcp' ni 'uv' detectados aún en el entorno base",
-                fix="Para correr servidores MCP en Python: pip install --user mcp (o instalar uv)",
+                status="OK",
+                detail="`trilby mcp` integrado (stdlib, 0 deps) · `uv` opcional no instalado",
+                fix="Para `trilby transcribe` instalá uv: sudo dnf install uv",
             )
         )
 

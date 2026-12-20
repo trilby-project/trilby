@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.9.0`)
+## Available Commands (`v0.9.2`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -89,7 +89,7 @@ trilby transcribe "/home/user/Videos/video.json" --max-words 4
 Use `--srt`, `--json`, or `--ass` explicitly for static `.srt` subtitles or custom output paths, and `--lang en` / `--model turbo` to switch language or Whisper model.
 
 ### 3. `trilby audio`
-Local voice noise suppression powered by **DeepFilterNet** (standalone native Rust binary, dual MIT/Apache-2.0, ~20 MB, no PyTorch) + FFmpeg broadcast tone presets (`-16 LUFS`):
+Local voice noise suppression powered by **DeepFilterNet** (standalone native Rust binary, dual MIT/Apache-2.0, ~35 MB, no PyTorch) + FFmpeg broadcast tone presets (`-16 LUFS`):
 
 - **`raw`**: DeepFilterNet only (clean, no EQ or compression).
 - **`natural`** *(default)*: `highpass 70 Hz` + gentle compression + `loudnorm -16 LUFS`.
@@ -97,7 +97,7 @@ Local voice noise suppression powered by **DeepFilterNet** (standalone native Ru
 - **`radio`**: strong broadcast body (`+7 dB` @ 120 Hz, `+2.5 dB` @ 220 Hz, `-3 dB` @ 4.5 kHz) + compression + `-16 LUFS`.
 - **`compare`**: generates all 4 tone presets on the same clip for fast A/B/C/D listening.
 
-Install DeepFilterNet once (~20 MB):
+Install DeepFilterNet once (~35 MB):
 
 ```bash
 trilby audio --install-env

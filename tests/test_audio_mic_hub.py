@@ -93,7 +93,7 @@ def test_hub_mediamtx_yml_and_runtime_selection() -> None:
     assert "recordFormat: fmp4" in yml
     assert "recordSegmentDuration: 12m" in yml
     assert "recordDeleteAfter: 24h" in yml
-    assert "recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S" in yml
+    assert 'recordPath: "/recordings/%path/%Y-%m-%d_%H-%M-%S"' in yml
     assert "  cam_patio:" in yml
     assert '    source: "rtsp://admin:secret@192.168.0.50:554/stream1"' in yml
     assert "    sourceOnDemand: no" in yml  # forced 'no' when record=True

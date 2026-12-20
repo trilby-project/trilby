@@ -12,12 +12,18 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import platform
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
-import urllib.request
+
+from trilby.encoders import (
+    default_audio_extension,
+    download_verified_binary,
+    select_audio_encode_args,
+    select_h264_video_args,
+)
 
 TRILBY_DATA_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
@@ -28,6 +34,7 @@ DEEPFILTER_RELEASE_URL = (
     "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/"
     "deep-filter-0.5.6-x86_64-unknown-linux-musl"
 )
+DEEPFILTER_SHA256_X86_64 = "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da"
 
 TONE_CHAINS: dict[str, str | None] = {
     "raw": None,
@@ -72,24 +79,35 @@ def _find_deepfilter() -> Path | None:
 
 
 def install_audio_env() -> int:
-    """Download the standalone DeepFilterNet Rust binary (Linux x86_64)."""
-    TRILBY_BIN_DIR.mkdir(parents=True, exist_ok=True)
-    dest = TRILBY_BIN_DIR / "deep-filter"
-    print("==> Descargando binario nativo DeepFilterNet v0.5.6 (Linux x86_64)...")
-    try:
-        urllib.request.urlretrieve(DEEPFILTER_RELEASE_URL, dest)
-        dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    except Exception as exc:
-        print(f"ERROR descargando DeepFilterNet: {exc}", file=sys.stderr)
+    """Download and verify the standalone DeepFilterNet Rust binary (Linux x86_64)."""
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        print(
+            f"ERROR: Prebuilt DeepFilterNet binary is only available for Linux x86_64 "
+            f"(detected {platform.system()} {platform.machine()}).",
+            file=sys.stderr,
+        )
         return 1
-    print(f"¡Listo! DeepFilterNet instalado en: {dest}")
+
+    dest = TRILBY_BIN_DIR / "deep-filter"
+    print("==> Downloading native DeepFilterNet v0.5.6 binary (Linux x86_64, ~35 MB)...")
+    try:
+        download_verified_binary(
+            DEEPFILTER_RELEASE_URL,
+            dest,
+            expected_sha256=DEEPFILTER_SHA256_X86_64,
+            executable=True,
+        )
+    except Exception as exc:
+        print(f"ERROR downloading DeepFilterNet: {exc}", file=sys.stderr)
+        return 1
+    print(f"DeepFilterNet installed and SHA-256 verified at: {dest}")
     return 0
 
 
 def _run_ffmpeg(args: list[str]) -> int:
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
-        print("ERROR: 'ffmpeg' no está instalado.", file=sys.stderr)
+        print("ERROR: 'ffmpeg' is not installed.", file=sys.stderr)
         return 1
     res = subprocess.run([ffmpeg_bin, "-y", "-v", "error", *args], check=False)
     return res.returncode
@@ -102,6 +120,38 @@ def _trim_args(start: str | None, duration: str | None) -> list[str]:
     if duration is not None:
         args.extend(["-t", str(duration)])
     return args
+
+
+def _build_keep_video_ffmpeg_args(
+    src: Path,
+    toned_wav: Path,
+    out_path: Path,
+    trim: list[str],
+    start: str | None,
+    ffmpeg_bin: str = "ffmpeg",
+) -> list[str]:
+    """Build FFmpeg args for `--keep-video`, placing `*trim` strictly BEFORE `-i src`."""
+    video_codec_args = select_h264_video_args(ffmpeg_bin) if start is not None else ["-c:v", "copy"]
+    return [
+        *trim,
+        "-i",
+        str(src),
+        "-i",
+        str(toned_wav),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        *video_codec_args,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        str(out_path),
+    ]
 
 
 def _apply_tone_and_export(
@@ -128,40 +178,13 @@ def _apply_tone_and_export(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if keep_video:
-        if start is not None:
-            # Re-encode video when trimming from -s to preserve exact A/V sync
-            rc = _run_ffmpeg([
-                "-i", str(src),
-                *trim,
-                "-i", str(toned_wav),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "libx264",
-                "-crf", "18",
-                "-preset", "veryfast",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-shortest",
-                str(out_path),
-            ])
-        else:
-            rc = _run_ffmpeg([
-                *trim,
-                "-i", str(src),
-                "-i", str(toned_wav),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "copy",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-shortest",
-                str(out_path),
-            ])
+        rc = _run_ffmpeg(_build_keep_video_ffmpeg_args(src, toned_wav, out_path, trim, start))
     else:
-        rc = _run_ffmpeg(["-i", str(toned_wav), "-acodec", "libmp3lame", "-b:a", "192k", str(out_path)])
+        audio_args = select_audio_encode_args(out_path)
+        rc = _run_ffmpeg(["-i", str(toned_wav), *audio_args, str(out_path)])
 
     if rc == 0:
-        print(f"  [{tone}] guardado en: {out_path}")
+        print(f"  [{tone}] saved to: {out_path}")
     return rc
 
 
@@ -177,17 +200,31 @@ def run_audio(
     """Clean voice audio using DeepFilterNet and apply the chosen FFmpeg tone preset."""
     src = Path(input_file).expanduser().resolve()
     if not src.is_file():
-        print(f"ERROR: No existe el archivo '{input_file}'", file=sys.stderr)
+        print(f"ERROR: File not found: '{input_file}'", file=sys.stderr)
         return 1
 
     df_bin = _find_deepfilter()
     if not df_bin:
         print(
-            "ERROR: DeepFilterNet no está instalado todavía.\n"
-            "Instalalo en segundos con: trilby audio --install-env",
+            "ERROR: DeepFilterNet is not installed yet.\n"
+            "Install it in seconds with: trilby audio --install-env",
             file=sys.stderr,
         )
         return 1
+
+    if tone == "compare" and (output_path or keep_video):
+        print(
+            "WARN: '--tone compare' generates 4 audio files alongside the input; "
+            "ignoring '-o' / '--keep-video'.",
+            file=sys.stderr,
+        )
+
+    if tone != "compare":
+        ext = ".mp4" if keep_video else default_audio_extension()
+        candidate_out = Path(output_path).expanduser().resolve() if output_path else src.with_name(f"{src.stem}_{tone}{ext}")
+        if candidate_out == src:
+            print("ERROR: Output path cannot overwrite the input file.", file=sys.stderr)
+            return 1
 
     trim = _trim_args(start, duration)
 
@@ -198,23 +235,28 @@ def run_audio(
         raw_wav = tmp / "clip.wav"
         cleaned_wav = out_dir / "clip.wav"
 
-        print("==> 1/3 Extrayendo audio (48 kHz)...")
+        print("==> 1/3 Extracting audio (48 kHz)...")
         rc = _run_ffmpeg([*trim, "-i", str(src), "-vn", "-acodec", "pcm_s16le", "-ar", "48000", str(raw_wav)])
         if rc != 0:
             return rc
 
-        print(f"==> 2/3 Limpiando ruido con DeepFilterNet (-D -a {atten_lim})...")
+        print(f"==> 2/3 Cleaning noise with DeepFilterNet (-D -a {atten_lim})...")
         res = subprocess.run(
             [str(df_bin), "-D", "-a", str(atten_lim), "-o", str(out_dir), str(raw_wav)],
+            capture_output=True,
+            text=True,
             check=False,
         )
         if res.returncode != 0:
+            if res.stderr:
+                print(res.stderr.strip(), file=sys.stderr)
             return res.returncode
 
         if tone == "compare":
-            print("==> 3/3 Generando los 4 perfiles (raw, natural, warm, radio)...")
+            print("==> 3/3 Rendering all 4 tone presets (raw, natural, warm, radio)...")
+            cmp_ext = default_audio_extension()
             for preset in ("raw", "natural", "warm", "radio"):
-                out_file = src.with_name(f"{src.stem}_{preset}.mp3")
+                out_file = src.with_name(f"{src.stem}_{preset}{cmp_ext}")
                 rc = _apply_tone_and_export(
                     cleaned_wav, src, preset, out_file, trim, start, keep_video=False, tmp=tmp
                 )
@@ -222,9 +264,7 @@ def run_audio(
                     return rc
             return 0
 
-        ext = ".mp4" if keep_video else ".mp3"
-        out_file = Path(output_path).expanduser().resolve() if output_path else src.with_name(f"{src.stem}_{tone}{ext}")
-        print(f"==> 3/3 Aplicando perfil '{tone}'...")
+        print(f"==> 3/3 Applying '{tone}' tone preset...")
         return _apply_tone_and_export(
-            cleaned_wav, src, tone, out_file, trim, start, keep_video=keep_video, tmp=tmp
+            cleaned_wav, src, tone, candidate_out, trim, start, keep_video=keep_video, tmp=tmp
         )

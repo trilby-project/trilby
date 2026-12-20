@@ -8,7 +8,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Any
+
+from trilby.encoders import select_h264_video_args
 
 TRILBY_DATA_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
@@ -37,7 +40,8 @@ def _fmt_ass_time(seconds: float) -> str:
 
 
 def _escape_ass(text: str) -> str:
-    return text.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}")
+    cleaned = text.replace("\r", " ").replace("\n", " ")
+    return cleaned.replace("{", r"\{").replace("}", r"\}")
 
 
 def _chunk_words(words: list[dict[str, Any]], max_words: int) -> list[list[dict[str, Any]]]:
@@ -104,6 +108,8 @@ def build_ass(
     active_color = r"{\c&H0033E5FF&}"
     normal_color = r"{\c&H00FFFFFF&}"
 
+    # Collect all chunks across segments first so we can clamp boundaries cleanly
+    all_chunks: list[list[dict[str, Any]]] = []
     for seg in segments:
         words = seg.get("words") or []
         if not words:
@@ -112,26 +118,40 @@ def build_ass(
             txt = _escape_ass(str(seg["text"]).strip())
             events.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{txt}")
             continue
+        all_chunks.extend(_chunk_words(words, max(1, max_words)))
 
-        for chunk in _chunk_words(words, max(1, max_words)):
-            for i, word_item in enumerate(chunk):
-                w_start = word_item["start"]
-                if i + 1 < len(chunk):
-                    w_end = max(word_item["end"], chunk[i + 1]["start"])
+    for c_idx, chunk in enumerate(all_chunks):
+        next_chunk_start = (
+            all_chunks[c_idx + 1][0]["start"] if c_idx + 1 < len(all_chunks) else None
+        )
+        for i, word_item in enumerate(chunk):
+            w_start = float(word_item["start"])
+            raw_end = max(float(word_item["end"]), w_start + 0.08)
+            if i + 1 < len(chunk):
+                next_w_start = float(chunk[i + 1]["start"])
+                if next_w_start <= w_start:
+                    next_w_start = w_start + 0.05
+                # Bridge short gaps (<= 0.6s) smoothly; never overlap next_w_start
+                if 0.0 <= (next_w_start - raw_end) <= 0.6:
+                    w_end = next_w_start
                 else:
-                    w_end = max(word_item["end"], w_start + 0.12)
+                    w_end = min(raw_end, next_w_start)
+            else:
+                w_end = max(float(word_item["end"]), w_start + 0.12)
+                if next_chunk_start is not None and next_chunk_start > w_start:
+                    w_end = min(w_end, next_chunk_start)
 
-                parts = [
-                    f"{active_color}{_escape_ass(w['word'])}{normal_color}"
-                    if idx == i
-                    else _escape_ass(w["word"])
-                    for idx, w in enumerate(chunk)
-                ]
+            parts = [
+                f"{active_color}{_escape_ass(w['word'])}{normal_color}"
+                if idx == i
+                else _escape_ass(w["word"])
+                for idx, w in enumerate(chunk)
+            ]
 
-                line_text = " ".join(parts)
-                events.append(
-                    f"Dialogue: 0,{_fmt_ass_time(w_start)},{_fmt_ass_time(w_end)},Default,,0,0,0,,{line_text}"
-                )
+            line_text = " ".join(parts)
+            events.append(
+                f"Dialogue: 0,{_fmt_ass_time(w_start)},{_fmt_ass_time(w_end)},Default,,0,0,0,,{line_text}"
+            )
 
     return header + "\n" + "\n".join(events) + "\n"
 
@@ -141,7 +161,7 @@ def install_transcribe_env(python_version: str = "3.12") -> int:
     uv_bin = shutil.which("uv")
     if not uv_bin:
         print(
-            "ERROR: 'uv' no está instalado. Instalalo primero (ej: sudo dnf install uv o https://astral.sh/uv).",
+            "ERROR: 'uv' is not installed. Install it first (e.g. sudo dnf install uv or https://astral.sh/uv).",
             file=sys.stderr,
         )
         return 1
@@ -247,50 +267,85 @@ def _run_in_process(
     return 0
 
 
+_WHISPER_WORKER_CODE = """
+import json, sys
+from faster_whisper import WhisperModel
+
+src, lang, model_name, compute_type, device, out_json = sys.argv[1:7]
+model = WhisperModel(model_name, device=device, compute_type=compute_type)
+segments_iter, _ = model.transcribe(src, language=lang, word_timestamps=True, vad_filter=True)
+out = []
+for seg in segments_iter:
+    text = seg.text.strip()
+    print(f"[{seg.start:7.2f}s -> {seg.end:7.2f}s] {text}", flush=True)
+    out.append({
+        "start": round(seg.start, 3),
+        "end": round(seg.end, 3),
+        "text": text,
+        "words": [
+            {"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word}
+            for w in (seg.words or [])
+        ],
+    })
+with open(out_json, "w", encoding="utf-8") as f:
+    json.dump(out, f, ensure_ascii=False, indent=2)
+"""
+
+
 def _escape_ffmpeg_filter_path(path: Path) -> str:
-    """Escape a filesystem path for FFmpeg's libass filter argument."""
+    """Escape a filesystem path for unquoted FFmpeg libavfilter `ass=filename=...` option."""
     s = str(path)
-    s = s.replace("\\", r"\\")
-    s = s.replace(":", r"\:")
-    s = s.replace("'", r"\'")
+    for ch in ("\\", "'", ":", "[", "]", ",", ";"):
+        s = s.replace(ch, "\\" + ch)
     return s
 
 
 def burn_ass_to_video(video_path: Path, ass_path: Path, output_video: Path) -> int:
     """Burn an .ass subtitle file permanently into a new MP4 video via FFmpeg."""
+    if output_video.resolve() == video_path.resolve():
+        print("ERROR: Output video path cannot overwrite the input video.", file=sys.stderr)
+        return 1
+
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
-        print("ERROR: 'ffmpeg' no está instalado.", file=sys.stderr)
+        print("ERROR: 'ffmpeg' is not installed.", file=sys.stderr)
         return 1
 
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    escaped_ass = _escape_ffmpeg_filter_path(ass_path)
-    print(f"==> Quemando subtítulos .ass en: {output_video} ...")
-    res = subprocess.run(
-        [
-            ffmpeg_bin,
-            "-y",
-            "-v",
-            "warning",
-            "-stats",
-            "-i",
-            str(video_path),
-            "-vf",
-            f"ass='{escaped_ass}'",
-            "-c:v",
-            "libx264",
-            "-crf",
-            "18",
-            "-preset",
-            "veryfast",
-            "-c:a",
-            "copy",
-            str(output_video),
-        ],
-        check=False,
-    )
+    video_args = select_h264_video_args(ffmpeg_bin)
+    print(f"==> Burning .ass subtitles into: {output_video} ...")
+
+    # Stage .ass as 'subs.ass' inside a clean temp working directory so paths with
+    # apostrophes, brackets, colons, or spaces never break libavfilter parsing.
+    with tempfile.TemporaryDirectory(prefix="trilby-ass-") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        staged_ass = tmp_dir / "subs.ass"
+        shutil.copyfile(ass_path, staged_ass)
+        res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-v",
+                "warning",
+                "-stats",
+                "-i",
+                str(video_path.resolve()),
+                "-vf",
+                "ass=subs.ass",
+                *video_args,
+                "-c:a",
+                "copy",
+                str(output_video.resolve()),
+            ],
+            cwd=str(tmp_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if res.returncode != 0 and res.stderr:
+        print(res.stderr.strip(), file=sys.stderr)
     if res.returncode == 0:
-        print(f"Video con subtítulos guardado en: {output_video}")
+        print(f"Subtitled video saved to: {output_video}")
     return res.returncode
 
 
@@ -309,7 +364,7 @@ def run_transcribe(
     """Transcribe audio/video (or convert an existing Trilby .json) to SRT/JSON/ASS, optionally burning .ass."""
     src = Path(input_file).expanduser().resolve()
     if not src.is_file():
-        print(f"ERROR: No existe el archivo '{input_file}'", file=sys.stderr)
+        print(f"ERROR: File not found: '{input_file}'", file=sys.stderr)
         return 1
 
     if burn is not None and src.suffix.lower() == ".json":
@@ -338,12 +393,21 @@ def run_transcribe(
             burn_out = src.with_name(f"{src.stem}_subs.mp4")
         else:
             burn_out = Path(burn).expanduser().resolve()
+        if burn_out == src:
+            print("ERROR: '--burn' output path cannot overwrite the input video.", file=sys.stderr)
+            return 1
 
     # Fast path: reuse an existing word-timestamped JSON without re-running Whisper
     if src.suffix.lower() == ".json":
-        segments = json.loads(src.read_text(encoding="utf-8"))
-        if not isinstance(segments, list):
-            print("ERROR: El JSON de entrada no tiene formato de lista de segmentos.", file=sys.stderr)
+        try:
+            segments = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"ERROR: Invalid JSON file '{src}': {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(segments, list) or not all(
+            isinstance(s, dict) and "start" in s and "end" in s and "text" in s for s in segments
+        ):
+            print("ERROR: Input JSON is not a valid list of Trilby segments.", file=sys.stderr)
             return 1
         _write_outputs(segments, srt_out, json_out, ass_out, max_words)
         return 0
@@ -360,46 +424,48 @@ def run_transcribe(
     except ImportError:
         pass
 
-    # 2. Otherwise delegate to Trilby's managed isolated uv environment.
+    # 2. Otherwise delegate ONLY Whisper inference to Trilby's isolated uv venv
+    #    (checking sys.prefix, never injecting host site-packages into PYTHONPATH).
     managed_py = _env_python()
-    if managed_py.is_file() and Path(sys.executable).resolve() != managed_py.resolve():
-        cmd = [
-            str(managed_py),
-            "-m",
-            "trilby",
-            "transcribe",
-            str(src),
-            "--lang",
-            lang,
-            "--model",
-            model,
-            "--compute-type",
-            compute_type,
-            "--device",
-            device,
-            "--max-words",
-            str(max_words),
-        ]
-        if srt_out is not None:
-            cmd.extend(["--srt", str(srt_out)])
-        if json_out is not None:
-            cmd.extend(["--json", str(json_out)])
-        if ass_out is not None:
-            cmd.extend(["--ass", str(ass_out)])
+    if managed_py.is_file() and Path(sys.prefix).resolve() != TRANSCRIBE_ENV_DIR.resolve():
+        with tempfile.TemporaryDirectory(prefix="trilby-whisper-") as tmp_str:
+            tmp_json = Path(tmp_str) / "segments.json"
+            res = subprocess.run(
+                [
+                    str(managed_py),
+                    "-c",
+                    _WHISPER_WORKER_CODE,
+                    str(src),
+                    lang,
+                    model,
+                    compute_type,
+                    device,
+                    str(tmp_json),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.stdout:
+                print(res.stdout.rstrip())
+            if res.returncode != 0:
+                if res.stderr:
+                    print(res.stderr.strip(), file=sys.stderr)
+                return res.returncode
+            try:
+                segments = json.loads(tmp_json.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"ERROR reading Whisper segments: {exc}", file=sys.stderr)
+                return 1
 
-        env = os.environ.copy()
-        pkg_root = str(Path(__file__).resolve().parents[1])
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{pkg_root}:{existing_pp}" if existing_pp else pkg_root
-
-        res = subprocess.run(cmd, env=env, check=False)
-        if res.returncode == 0 and burn_out is not None and ass_out is not None:
+        _write_outputs(segments, srt_out, json_out, ass_out, max_words)
+        if burn_out is not None and ass_out is not None:
             return burn_ass_to_video(src, ass_out, burn_out)
-        return res.returncode
+        return 0
 
     print(
-        "ERROR: 'faster-whisper' no está instalado todavía.\n"
-        "Creá el entorno aislado de Trilby con:\n"
+        "ERROR: 'faster-whisper' is not installed yet.\n"
+        "Create Trilby's isolated environment with:\n"
         "  trilby transcribe --install-env",
         file=sys.stderr,
     )

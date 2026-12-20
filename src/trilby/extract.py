@@ -24,6 +24,10 @@ def run_extract(
     mono: bool = False,
 ) -> int:
     """Extract the audio track from a media file into wav, mp3, opus, or flac."""
+    if fmt not in FORMAT_CODECS:
+        print(f"ERROR: Unsupported format '{fmt}'. Choose from: {', '.join(FORMAT_CODECS)}", file=sys.stderr)
+        return 1
+
     src = Path(input_file).expanduser().resolve()
     if not src.is_file():
         print(f"ERROR: File not found: '{input_file}'", file=sys.stderr)

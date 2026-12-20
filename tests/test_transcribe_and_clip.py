@@ -42,7 +42,8 @@ def test_time_formatters() -> None:
 
 
 def test_escape_helpers() -> None:
-    assert _escape_ass("{tag}\\text") == r"\{tag\}\\text"
+    assert _escape_ass("{tag}\\text") == r"\{tag\}\text"
+    assert _escape_ass("line1\r\nline2") == "line1  line2"
     escaped = _escape_ffmpeg_filter_path(Path("/tmp/a:b'c.ass"))
     assert r"\:" in escaped
     assert r"\'" in escaped
@@ -89,11 +90,12 @@ def test_clip_layout_filters_and_safe_tag() -> None:
 
     flag_blur, expr_blur = _build_layout_filter("blur", Path("/tmp/subs.ass"))
     assert flag_blur == "-filter_complex"
-    assert "gblur=sigma=28" in expr_blur
+    assert "scale=270:480" in expr_blur
+    assert "gblur=sigma=7" in expr_blur
     assert "flags=lanczos" in expr_blur
     assert "cas=" not in expr_blur
     assert "overlay=(W-w)/2:(H-h)/2" in expr_blur
-    assert "ass='/tmp/subs.ass'[vout]" in expr_blur
+    assert "ass=/tmp/subs.ass[vout]" in expr_blur
 
     _, expr_blur_sharp = _build_layout_filter("blur", sharpen=0.5)
     assert "cas=strength=0.50" in expr_blur_sharp

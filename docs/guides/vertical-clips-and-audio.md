@@ -26,7 +26,7 @@ Select **`Trilby Clean Mic`** in OBS (PulseAudio input source) or your browser/c
 ---
 
 ## 2. Post-Production Voice Cleanup (`trilby audio`)
-Install DeepFilterNet once (~20 MB native Rust binary, no PyTorch):
+Install DeepFilterNet once (~35 MB native Rust binary, no PyTorch):
 ```bash
 trilby audio --install-env
 ```

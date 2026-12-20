@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 from typing import Any
 
@@ -33,6 +34,56 @@ from trilby.mic import mic_status
 from trilby.transcribe import run_transcribe
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26")
+
+
+class _InvalidParamsError(Exception):
+    """Raised when MCP JSON-RPC parameters fail type or presence validation (-32602)."""
+
+
+def _req_str(args: dict[str, Any], key: str) -> str:
+    val = args.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise _InvalidParamsError(f"Parameter '{key}' must be a non-empty string.")
+    return val
+
+
+def _opt_str(args: dict[str, Any], key: str, default: str | None = None) -> str | None:
+    val = args.get(key)
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        raise _InvalidParamsError(f"Parameter '{key}' must be a string.")
+    return val
+
+
+def _opt_int(args: dict[str, Any], key: str, default: int) -> int:
+    val = args.get(key)
+    if val is None:
+        return default
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise _InvalidParamsError(f"Parameter '{key}' must be an integer.")
+    return val
+
+
+def _opt_float(args: dict[str, Any], key: str) -> float | None:
+    val = args.get(key)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise _InvalidParamsError(f"Parameter '{key}' must be a number.")
+    return float(val)
+
+
+def _opt_bool(args: dict[str, Any], key: str, default: bool = False, required: bool = False) -> bool:
+    val = args.get(key)
+    if val is None:
+        if required:
+            raise _InvalidParamsError(f"Parameter '{key}' is required and must be a boolean.")
+        return default
+    if not isinstance(val, bool):
+        raise _InvalidParamsError(f"Parameter '{key}' must be a boolean.")
+    return val
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -149,7 +200,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "trilby_hub_status",
         "description": (
             "Query Trilby Hub (MediaMTX REST API :9997) and return JSON with online state, "
-            "LAN/Tailscale IPs, active streams (LIVE/IDLE), protocols, received bytes, readers, and recording state."
+            "LAN/Tailscale IPs, fMP4 segment_duration, active streams (LIVE/IDLE), configured IP cameras, "
+            "configured RTMP multistream relays, received bytes, readers, and recording state."
         ),
         "inputSchema": {
             "type": "object",
@@ -293,15 +345,15 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         }
 
     if name == "trilby_transcribe":
-        input_file = str(arguments["input_file"])
-        burn_flag = "__AUTO__" if arguments.get("burn") else None
+        input_file = _req_str(arguments, "input_file")
+        burn_flag = "__AUTO__" if _opt_bool(arguments, "burn", False) else None
         rc, output = _capture_call(
             run_transcribe,
             input_file=input_file,
-            lang=str(arguments.get("lang", "es")),
-            model=str(arguments.get("model", "small")),
-            srt_path=arguments.get("srt_path"),
-            max_words=int(arguments.get("max_words", 5)),
+            lang=_opt_str(arguments, "lang", "es") or "es",
+            model=_opt_str(arguments, "model", "small") or "small",
+            srt_path=_opt_str(arguments, "srt_path"),
+            max_words=_opt_int(arguments, "max_words", 5),
             burn=burn_flag,
         )
         return {
@@ -312,13 +364,13 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "trilby_audio":
         rc, output = _capture_call(
             run_audio,
-            input_file=str(arguments["input_file"]),
-            tone=str(arguments.get("tone", "natural")),
-            output_path=arguments.get("output_path"),
-            start=arguments.get("start"),
-            duration=arguments.get("duration"),
-            atten_lim=int(arguments.get("atten_lim", 85)),
-            keep_video=bool(arguments.get("keep_video", False)),
+            input_file=_req_str(arguments, "input_file"),
+            tone=_opt_str(arguments, "tone", "natural") or "natural",
+            output_path=_opt_str(arguments, "output_path"),
+            start=_opt_str(arguments, "start"),
+            duration=_opt_str(arguments, "duration"),
+            atten_lim=_opt_int(arguments, "atten_lim", 85),
+            keep_video=_opt_bool(arguments, "keep_video", False),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -328,12 +380,12 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "trilby_extract":
         rc, output = _capture_call(
             run_extract,
-            input_file=str(arguments["input_file"]),
-            fmt=str(arguments.get("format", "wav")),
-            output_path=arguments.get("output_path"),
-            start=arguments.get("start"),
-            duration=arguments.get("duration"),
-            mono=bool(arguments.get("mono", False)),
+            input_file=_req_str(arguments, "input_file"),
+            fmt=_opt_str(arguments, "format", "wav") or "wav",
+            output_path=_opt_str(arguments, "output_path"),
+            start=_opt_str(arguments, "start"),
+            duration=_opt_str(arguments, "duration"),
+            mono=_opt_bool(arguments, "mono", False),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -351,14 +403,16 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         data = get_hub_status_data()
         return {
             "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
-            "isError": not data.get("online", False),
+            "isError": False,
         }
 
     if name == "trilby_hub_record":
+        stream = _req_str(arguments, "stream")
+        enabled = _opt_bool(arguments, "enabled", required=True)
         rc, output = _capture_call(
             hub_record,
-            str(arguments["stream"]),
-            "on" if arguments["enabled"] else "off",
+            stream,
+            "on" if enabled else "off",
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -368,11 +422,11 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "trilby_hub_add_camera":
         rc, output = _capture_call(
             hub_add_camera,
-            name=str(arguments["name"]),
-            source=str(arguments["source"]),
-            retention=str(arguments.get("retention", "0s")),
-            record=bool(arguments.get("record", False)),
-            on_demand=bool(arguments.get("on_demand", True)),
+            name=_req_str(arguments, "name"),
+            source=_req_str(arguments, "source"),
+            retention=_opt_str(arguments, "retention", "0s") or "0s",
+            record=_opt_bool(arguments, "record", False),
+            on_demand=_opt_bool(arguments, "on_demand", True),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -382,7 +436,7 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "trilby_hub_remove_camera":
         rc, output = _capture_call(
             hub_remove_camera,
-            name=str(arguments["name"]),
+            name=_req_str(arguments, "name"),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -390,23 +444,23 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         }
 
     if name == "trilby_hub_relay":
-        action = str(arguments["action"])
+        action = _req_str(arguments, "action")
         if action == "list":
             rc, output = _capture_call(hub_relay_list, as_json=True)
         elif action == "add":
             rc, output = _capture_call(
                 hub_relay_add,
-                name=str(arguments["name"]),
-                stream=str(arguments.get("stream", "cam1")),
-                url=str(arguments["url"]),
-                audio_copy=bool(arguments.get("audio_copy", False)),
+                name=_req_str(arguments, "name"),
+                stream=_opt_str(arguments, "stream", "cam1") or "cam1",
+                url=_req_str(arguments, "url"),
+                audio_copy=_opt_bool(arguments, "audio_copy", False),
             )
         elif action == "start":
-            rc, output = _capture_call(hub_relay_start, name=str(arguments["name"]))
+            rc, output = _capture_call(hub_relay_start, name=_req_str(arguments, "name"))
         elif action == "stop":
-            rc, output = _capture_call(hub_relay_stop, name=str(arguments["name"]))
+            rc, output = _capture_call(hub_relay_stop, name=_req_str(arguments, "name"))
         elif action == "remove":
-            rc, output = _capture_call(hub_relay_remove, name=str(arguments["name"]))
+            rc, output = _capture_call(hub_relay_remove, name=_req_str(arguments, "name"))
         else:
             return {"content": [{"type": "text", "text": f"Unknown relay action: {action}"}], "isError": True}
         return {
@@ -417,19 +471,19 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "trilby_clip":
         rc, output = _capture_call(
             run_clip,
-            input_file=str(arguments["input_file"]),
-            start=arguments.get("start"),
-            duration=arguments.get("duration"),
-            layout=str(arguments.get("layout", "crop")),
-            output_path=arguments.get("output_path"),
-            subs=bool(arguments.get("subs", False)),
-            lang=str(arguments.get("lang", "es")),
-            model=str(arguments.get("model", "small")),
-            max_words=int(arguments.get("max_words", 3)),
-            clean_audio=bool(arguments.get("clean_audio", False)),
-            audio_tone=str(arguments.get("audio_tone", "natural")),
-            atten_lim=int(arguments.get("atten_lim", 85)),
-            sharpen=(float(arguments["sharpen"]) if arguments.get("sharpen") is not None else None),
+            input_file=_req_str(arguments, "input_file"),
+            start=_opt_str(arguments, "start"),
+            duration=_opt_str(arguments, "duration"),
+            layout=_opt_str(arguments, "layout", "crop") or "crop",
+            output_path=_opt_str(arguments, "output_path"),
+            subs=_opt_bool(arguments, "subs", False),
+            lang=_opt_str(arguments, "lang", "es") or "es",
+            model=_opt_str(arguments, "model", "small") or "small",
+            max_words=_opt_int(arguments, "max_words", 3),
+            clean_audio=_opt_bool(arguments, "clean_audio", False),
+            audio_tone=_opt_str(arguments, "audio_tone", "natural") or "natural",
+            atten_lim=_opt_int(arguments, "atten_lim", 85),
+            sharpen=_opt_float(arguments, "sharpen"),
         )
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
@@ -442,22 +496,51 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
+def _handle_request(msg: Any) -> dict[str, Any] | None:
+    if not isinstance(msg, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: JSON-RPC message must be an object."},
+        }
+
     req_id = msg.get("id")
-    method = msg.get("method", "")
-    params = msg.get("params") or {}
+    method = msg.get("method")
+    if not isinstance(method, str) or not method:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32600, "message": "Invalid Request: missing string 'method'."},
+        }
+
+    raw_params = msg.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32602, "message": "Invalid params: 'params' must be an object."},
+        }
 
     # JSON-RPC notifications have no 'id' and expect no response
     if method.startswith("notifications/"):
         return None
 
     if method == "initialize":
-        client_version = params.get("protocolVersion") or PROTOCOL_VERSION
+        client_version = params.get("protocolVersion")
+        negotiated = (
+            client_version
+            if isinstance(client_version, str) and client_version in SUPPORTED_PROTOCOL_VERSIONS
+            else PROTOCOL_VERSION
+        )
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": client_version,
+                "protocolVersion": negotiated,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "trilby", "version": __version__},
             },
@@ -470,16 +553,32 @@ def _handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
 
     if method == "tools/call":
-        tool_name = params.get("name", "")
-        arguments = params.get("arguments") or {}
-        try:
-            result = _execute_tool(tool_name, arguments)
-            return {"jsonrpc": "2.0", "id": req_id, "result": result}
-        except KeyError as exc:
+        tool_name = params.get("name")
+        if not isinstance(tool_name, str) or not tool_name:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "error": {"code": -32602, "message": f"Missing required parameter: {exc}"},
+                "error": {"code": -32602, "message": "Invalid params: tool 'name' must be a non-empty string."},
+            }
+        raw_args = params.get("arguments")
+        if raw_args is None:
+            arguments: dict[str, Any] = {}
+        elif isinstance(raw_args, dict):
+            arguments = raw_args
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: 'arguments' must be an object."},
+            }
+        try:
+            result = _execute_tool(tool_name, arguments)
+            return {"jsonrpc": "2.0", "id": req_id, "result": result}
+        except (_InvalidParamsError, KeyError) as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": str(exc)},
             }
         except Exception as exc:
             return {
@@ -499,27 +598,52 @@ def _handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def serve_stdio() -> int:
-    """Run the MCP JSON-RPC 2.0 server over stdin/stdout."""
+    """Run the MCP JSON-RPC 2.0 server over stdin/stdout with OS fd 1 isolation."""
     out_stream = sys.stdout
-    for raw_line in sys.stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError as exc:
-            err = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            out_stream.write(json.dumps(err, ensure_ascii=False) + "\n")
-            out_stream.flush()
-            continue
+    saved_fd1: int | None = None
+    rpc_file = None
 
-        response = _handle_request(msg)
-        if response is not None:
-            out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
-            out_stream.flush()
+    # Isolate real OS file descriptor 1 so child subprocesses (ffmpeg, deep-filter, python)
+    # cannot write raw logs into the JSON-RPC stdout pipe. Skip when sys.stdout is an
+    # in-memory StringIO stream during unit tests.
+    try:
+        stdout_fd = sys.stdout.fileno()
+        stderr_fd = sys.stderr.fileno()
+        if stdout_fd == 1:
+            sys.stdout.flush()
+            saved_fd1 = os.dup(1)
+            os.dup2(stderr_fd, 1)
+            rpc_file = os.fdopen(saved_fd1, "w", encoding="utf-8", buffering=1)
+            out_stream = rpc_file
+    except (io.UnsupportedOperation, OSError, AttributeError):
+        out_stream = sys.stdout
+
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError as exc:
+                err = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                }
+                out_stream.write(json.dumps(err, ensure_ascii=False) + "\n")
+                out_stream.flush()
+                continue
+
+            response = _handle_request(msg)
+            if response is not None:
+                out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+                out_stream.flush()
+    finally:
+        if rpc_file is not None and saved_fd1 is not None:
+            with contextlib.suppress(OSError):
+                rpc_file.flush()
+                os.dup2(saved_fd1, 1)  # restore original fd 1 for the caller
+                rpc_file.close()
 
     return 0

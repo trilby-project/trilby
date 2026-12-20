@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         "--install-env",
         action="store_true",
         dest="install_audio",
-        help="Download standalone DeepFilterNet native binary (Linux x86_64, ~20 MB).",
+        help="Download standalone DeepFilterNet native binary (Linux x86_64, ~35 MB).",
     )
 
     # trilby extract
@@ -304,8 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     hub_up_p.add_argument(
         "--runtime",
         choices=("auto", "podman", "native"),
-        default="auto",
-        help="Execution backend: auto (default), podman (Linux rootless), or native (Linux/FreeBSD binary).",
+        default=None,
+        help="Execution backend: auto (default), podman (rootless container), or native (host binary).",
     )
     hub_up_p.add_argument(
         "--recordings-dir",
@@ -314,12 +314,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     hub_up_p.add_argument(
         "--segment",
-        default="10m",
-        help="fMP4 recording segment duration (default: 10m).",
+        default=None,
+        help="fMP4 recording segment duration (default: saved setting or 10m).",
     )
     hub_up_p.add_argument(
         "--retention",
-        default="0s",
+        default=None,
         help="Default disk retention for recordings, e.g. 24h, 7d, or 0s to keep forever (default: 0s).",
     )
 
