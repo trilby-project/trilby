@@ -558,11 +558,11 @@ async function pollStatus() {
 
     if (data.online) {
       dot.className = "dot on";
-      st.textContent = "MediaMTX ONLINE";
+      st.textContent = "Trilby Hub is ONLINE";
       meta.textContent = `LAN: ${data.lan_ip}` + (data.tailscale_ip ? ` · Tailscale: ${data.tailscale_ip}` : "") + ` · API: ${data.api_base}`;
     } else {
       dot.className = "dot";
-      st.textContent = "OFFLINE";
+      st.textContent = "Trilby Hub OFFLINE";
       meta.textContent = `MediaMTX offline (${data.error}). Click Start Hub to launch.`;
     }
     recLine.textContent = `Native fMP4 recordings folder: ${data.recordings_dir}`;
