@@ -128,13 +128,21 @@ def _build_marker_output_path(
     marker_id: str,
     label: str,
     recordings_dir: str | None = None,
+    layout: str = "crop",
+    subs: bool = False,
+    clean_audio: bool = False,
 ) -> str | None:
     if not file_path:
         return None
     slug = _SAFE_SLUG_RE.sub("_", (label or "clip").strip().lower()).strip("_")[:24] or "clip"
     base = Path(recordings_dir or _get_recordings_dir_str()).expanduser()
     clips_dir = base / "clips"
-    return str(clips_dir / f"{stream}_{slug}_{marker_id}.mp4")
+    suffix = f"_{layout}"
+    if subs:
+        suffix += "_subs"
+    if clean_audio:
+        suffix += "_clean"
+    return str(clips_dir / f"{stream}_{slug}_{marker_id}{suffix}.mp4")
 
 
 def _build_clip_command(
@@ -187,6 +195,10 @@ def get_markers_data(
         out_path = str(m["output_path"]) if m.get("output_path") else _build_marker_output_path(
             file_str, mstream, mid, mlabel
         )
+        raw_rendered = m.get("rendered_files")
+        rendered_files = [str(p) for p in raw_rendered if p] if isinstance(raw_rendered, list) else []
+        if m.get("rendered_file") and str(m["rendered_file"]) not in rendered_files:
+            rendered_files.append(str(m["rendered_file"]))
         out.append(
             {
                 "id": mid,
@@ -203,6 +215,8 @@ def get_markers_data(
                 "clip_start": int(clip_start) if isinstance(clip_start, (int, float)) else None,
                 "output_path": out_path,
                 "rendered_file": str(m["rendered_file"]) if m.get("rendered_file") else None,
+                "rendered_files": rendered_files,
+                "transcript_file": str(m["transcript_file"]) if m.get("transcript_file") else None,
                 "clip_cmd": _build_clip_command(
                     file_str,
                     int(clip_start) if isinstance(clip_start, (int, float)) else None,
@@ -270,6 +284,8 @@ def hub_add_marker(
         "clip_start": clip_start,
         "output_path": out_path,
         "rendered_file": None,
+        "rendered_files": [],
+        "transcript_file": None,
     }
 
     markers = _load_markers_list(markers_file=markers_file)
@@ -345,12 +361,17 @@ def hub_render_marker(
 
     clip_start = int(target.get("clip_start") or 0)
     duration = int(target.get("duration") or 30)
-    out_path = str(target.get("output_path") or _build_marker_output_path(
-        str(src_file),
-        str(target.get("stream", "cam1")),
-        clean_id,
-        str(target.get("label", "clip")),
-    ))
+    out_path = str(
+        _build_marker_output_path(
+            str(src_file),
+            str(target.get("stream", "cam1")),
+            clean_id,
+            str(target.get("label", "clip")),
+            layout=layout,
+            subs=subs,
+            clean_audio=clean_audio,
+        )
+    )
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 
     rc = run_clip(
@@ -364,10 +385,116 @@ def hub_render_marker(
     )
     if rc == 0:
         target["rendered_file"] = out_path
-        target["output_path"] = out_path
+        existing = target.get("rendered_files")
+        if not isinstance(existing, list):
+            existing = []
+        if out_path not in existing:
+            existing.append(out_path)
+        target["rendered_files"] = existing
         _save_markers_list(markers, markers_file=markers_file)
         return 0, out_path
     return rc, None
+
+
+def hub_transcribe_marker(
+    marker_id: str,
+    lang: str = "es",
+    model: str = "small",
+    markers_file: Path | None = None,
+) -> tuple[int, str | None]:
+    """Extract the marker's segment and generate .srt, .ass, and .json transcripts in clips/."""
+    import tempfile
+    from trilby.transcribe import run_transcribe
+
+    clean_id = (marker_id or "").strip()
+    if not clean_id:
+        print("ERROR: Marker ID is required.", file=sys.stderr)
+        return 1, None
+
+    markers = _load_markers_list(markers_file=markers_file)
+    target = next((m for m in markers if str(m.get("id", "")) == clean_id), None)
+    if target is None:
+        print(f"ERROR: Marker '{clean_id}' not found.", file=sys.stderr)
+        return 1, None
+
+    src_file = target.get("file")
+    if not src_file or not Path(str(src_file)).is_file():
+        print(f"ERROR: Recording file for marker '{clean_id}' does not exist: {src_file}", file=sys.stderr)
+        return 1, None
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("ERROR: 'ffmpeg' is not installed.", file=sys.stderr)
+        return 1, None
+
+    clip_start = int(target.get("clip_start") or 0)
+    duration = int(target.get("duration") or 30)
+    stream = str(target.get("stream", "cam1"))
+    slug = _SAFE_SLUG_RE.sub("_", str(target.get("label", "clip")).strip().lower()).strip("_")[:24] or "clip"
+    clips_dir = Path(_get_recordings_dir_str()).expanduser() / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    stem_path = clips_dir / f"{stream}_{slug}_{clean_id}"
+    srt_path = stem_path.with_suffix(".srt")
+    ass_path = stem_path.with_suffix(".ass")
+    json_path = stem_path.with_suffix(".json")
+
+    with tempfile.TemporaryDirectory(prefix="trilby-mark-tr-") as tmp_dir:
+        wav_path = Path(tmp_dir) / "segment.wav"
+        res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                str(clip_start),
+                "-t",
+                str(duration),
+                "-i",
+                str(src_file),
+                "-vn",
+                "-acodec",
+                "pcm_s16le",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                str(wav_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            if res.stderr:
+                print(res.stderr.strip(), file=sys.stderr)
+            return res.returncode, None
+
+        rc = run_transcribe(
+            input_file=str(wav_path),
+            lang=lang,
+            model=model,
+            srt_path=str(srt_path),
+            json_path=str(json_path),
+            ass_path=str(ass_path),
+            burn=False,
+        )
+    if rc == 0:
+        target["transcript_file"] = str(srt_path)
+        _save_markers_list(markers, markers_file=markers_file)
+        return 0, str(srt_path)
+    return rc, None
+
+
+def hub_transcribe_marker_cli(
+    marker_id: str,
+    lang: str = "es",
+    model: str = "small",
+    markers_file: Path | None = None,
+) -> int:
+    rc, _ = hub_transcribe_marker(marker_id=marker_id, lang=lang, model=model, markers_file=markers_file)
+    return rc
 
 
 def hub_clip_marker(

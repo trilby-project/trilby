@@ -91,6 +91,13 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   .mv-bar {{ display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #141822; border-bottom: 1px solid var(--border); font-size: 0.82rem; gap: 8px; }}
   .mv-frame-wrap {{ position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; }}
   .mv-frame-wrap iframe {{ position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }}
+  .modal-bg {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 999; align-items: center; justify-content: center; padding: 16px; }}
+  .modal-bg.open {{ display: flex; }}
+  .modal {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; width: 100%; max-width: 560px; max-height: 80vh; display: flex; flex-direction: column; padding: 16px; gap: 10px; }}
+  .dir-list {{ overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: #10131a; max-height: 300px; }}
+  .dir-item {{ display: flex; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 8px 12px; font-weight: 500; }}
+  .dir-item:hover {{ background: #1c2230; }}
+  .dir-item:last-child {{ border-bottom: 0; }}
 </style>
 </head>
 <body>
@@ -172,6 +179,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
             <option value="blur">9:16 blur</option>
           </select>
         </div>
+        <label class="chk"><input id="mkSubs" type="checkbox" /> + Subs</label>
         <button type="button" class="mark-btn" data-action="add-marker">&#9733; Mark Now</button>
       </div>
       <div id="mkMsg" class="msg"></div>
@@ -190,10 +198,30 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
           <label for="recDirInput">Recordings folder (fMP4 + rendered clips)</label>
           <input id="recDirInput" type="text" placeholder="/home/user/Videos/TrilbyHub" style="width:100%;" />
         </div>
+        <button type="button" data-action="browse-rec-dir">Browse...</button>
         <button type="button" class="primary" data-action="save-rec-dir">Apply</button>
       </div>
       <div id="recDirMsg" class="msg"></div>
     </section>
+  </div>
+
+  <div id="dirModal" class="modal-bg">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:0.95rem;">Select Recordings Folder</strong>
+        <button type="button" data-action="close-dir-modal">&times;</button>
+      </div>
+      <div id="dirQuick" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" id="dirUpBtn" data-action="dir-nav" data-path="">&#8593; Up</button>
+        <div id="dirCurrent" class="url-val" style="flex:1;"></div>
+      </div>
+      <div id="dirList" class="dir-list"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" data-action="close-dir-modal">Cancel</button>
+        <button type="button" class="primary" data-action="choose-dir">Select this folder</button>
+      </div>
+    </div>
   </div>
 
   <div id="tab-relays" class="tab-panel">
@@ -451,12 +479,35 @@ const Transport = {
     return await httpPost("/api/markers/clear", {});
   },
 
-  async renderMarker(id, layout) {
+  async renderMarker(id, layout, subs) {
     if (MODE === "cockpit") {
-      const r = await runCockpitCli(["hub", "clip", id, "--layout", layout || "crop"]);
+      const args = ["hub", "clip", id, "--layout", layout || "crop"];
+      if (subs) args.push("--subs");
+      const r = await runCockpitCli(args);
       return { ok: r.ok, output_file: null, error: r.ok ? null : (r.out || r.err) };
     }
-    return await httpPost("/api/markers/render", { id, layout: layout || "crop" });
+    return await httpPost("/api/markers/render", { id, layout: layout || "crop", subs: Boolean(subs) });
+  },
+
+  async transcribeMarker(id) {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "transcribe", id]);
+      return { ok: r.ok, transcript_file: null, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/markers/transcribe", { id });
+  },
+
+  async listDirs(path) {
+    if (MODE === "cockpit") {
+      const args = path ? ["hub", "ls-dirs", path] : ["hub", "ls-dirs"];
+      const r = await runCockpitCli(args);
+      if (!r.ok) throw new Error(r.err || r.out || "Failed to list directories.");
+      return JSON.parse(r.out);
+    }
+    const q = path ? `?path=${encodeURIComponent(path)}` : "";
+    const res = await fetch(`/api/fs/list${q}`, { headers: { "X-Trilby-Token": CSRF_TOKEN } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
   },
 
   async setRecordingsDir(path) {
@@ -689,16 +740,26 @@ function renderMarkers(data) {
         const renderBtn = m.file
           ? `<button type="button" class="ok-btn" data-action="render-marker" data-id="${esc(m.id)}">Render Clip</button>`
           : `<button type="button" disabled style="opacity:0.45;">No file</button>`;
-        const renderedInfo = m.rendered_file
-          ? `<div class="meta" style="color:var(--ok);margin-top:2px;">Saved: ${esc(m.rendered_file.split("/").pop())}</div>`
+        const trBtn = m.file
+          ? `<button type="button" data-action="transcribe-marker" data-id="${esc(m.id)}">Transcribe</button>`
+          : "";
+        const filesList = (m.rendered_files && m.rendered_files.length)
+          ? m.rendered_files.map(p => p.split("/").pop()).join(" · ")
+          : (m.rendered_file ? m.rendered_file.split("/").pop() : "");
+        const renderedInfo = filesList
+          ? `<div class="meta" style="color:var(--ok);margin-top:2px;">Clips: ${esc(filesList)}</div>`
+          : "";
+        const trInfo = m.transcript_file
+          ? `<div class="meta" style="color:#93c5fd;margin-top:2px;">Transcript: ${esc(m.transcript_file.split("/").pop())}</div>`
           : "";
         return `<tr>
           <td><strong>${esc(m.offset_fmt || "—")}</strong><div class="meta" style="margin-top:2px;">${esc(m.created_iso)}</div></td>
           <td><strong>${esc(m.stream)}</strong></td>
           <td>${esc(m.label)}</td>
-          <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div>${renderedInfo}</td>
+          <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div>${renderedInfo}${trInfo}</td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
             ${renderBtn}
+            ${trBtn}
             ${copyBtn}
             <button type="button" class="danger" data-action="remove-marker" data-id="${esc(m.id)}">&times;</button>
           </td>
@@ -813,6 +874,37 @@ async function pollStatus() {
     document.getElementById("metaLine").textContent = String(e.message || e);
   } finally {
     pollInFlight = false;
+  }
+}
+
+let browseCurrentPath = "";
+async function loadDirModal(path) {
+  const modal = document.getElementById("dirModal");
+  const curEl = document.getElementById("dirCurrent");
+  const listEl = document.getElementById("dirList");
+  const quickEl = document.getElementById("dirQuick");
+  const upBtn = document.getElementById("dirUpBtn");
+  if (!modal) return;
+  modal.classList.add("open");
+  listEl.innerHTML = `<div class="empty" style="padding:12px;">Loading folders...</div>`;
+  try {
+    const data = await Transport.listDirs(path);
+    browseCurrentPath = data.path;
+    curEl.textContent = data.path;
+    upBtn.disabled = !data.parent;
+    upBtn.dataset.path = data.parent || "";
+    quickEl.innerHTML = (data.quick || []).map(q =>
+      `<button type="button" style="font-size:0.76rem;padding:4px 8px;" data-action="dir-nav" data-path="${esc(q.path)}">${esc(q.name)}</button>`
+    ).join("");
+    if (!data.dirs || !data.dirs.length) {
+      listEl.innerHTML = `<div class="empty" style="padding:12px;">No subfolders here.</div>`;
+    } else {
+      listEl.innerHTML = data.dirs.map(d =>
+        `<button type="button" class="dir-item" data-action="dir-nav" data-path="${esc(d.path)}">&#128193; ${esc(d.name)}</button>`
+      ).join("");
+    }
+  } catch (e) {
+    listEl.innerHTML = `<div class="msg err" style="padding:12px;">${esc(e.message || String(e))}</div>`;
   }
 }
 
@@ -981,20 +1073,21 @@ document.addEventListener("click", async (ev) => {
     const id = btn.dataset.id;
     if (!id) return;
     const layout = document.getElementById("mkLayout")?.value || "crop";
+    const subs = Boolean(document.getElementById("mkSubs")?.checked);
     const msg = document.getElementById("mkMsg");
     const oldText = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "Rendering...";
+    btn.textContent = subs ? "Rendering + Subs..." : "Rendering...";
     if (msg) {
       msg.className = "msg";
-      msg.textContent = `Rendering 9:16 (${layout}) clip for marker ${id}...`;
+      msg.textContent = `Rendering 9:16 (${layout}${subs ? " + subs" : ""}) clip for marker ${id}...`;
     }
     try {
-      const out = await Transport.renderMarker(id, layout);
+      const out = await Transport.renderMarker(id, layout, subs);
       if (msg) {
         msg.className = out.ok ? "msg ok" : "msg err";
         msg.textContent = out.ok
-          ? (out.output_file ? `Clip rendered: ${out.output_file}` : `Clip rendered for marker ${id}.`)
+          ? (out.output_file ? `Clip rendered: ${out.output_file}` : `Clip rendered (${layout}${subs ? "+subs" : ""}) for marker ${id}.`)
           : (out.error || "Failed to render clip.");
       }
       await pollStatus();
@@ -1002,6 +1095,52 @@ document.addEventListener("click", async (ev) => {
       btn.disabled = false;
       btn.textContent = oldText;
     }
+    return;
+  }
+  if (act === "transcribe-marker") {
+    const id = btn.dataset.id;
+    if (!id) return;
+    const msg = document.getElementById("mkMsg");
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Transcribing...";
+    if (msg) {
+      msg.className = "msg";
+      msg.textContent = `Transcribing segment for marker ${id} (generating .srt, .ass, .json)...`;
+    }
+    try {
+      const out = await Transport.transcribeMarker(id);
+      if (msg) {
+        msg.className = out.ok ? "msg ok" : "msg err";
+        msg.textContent = out.ok
+          ? (out.transcript_file ? `Transcript saved: ${out.transcript_file}` : `Transcript saved for marker ${id}.`)
+          : (out.error || "Failed to transcribe marker.");
+      }
+      await pollStatus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+    return;
+  }
+  if (act === "browse-rec-dir") {
+    const cur = (document.getElementById("recDirInput")?.value || "").trim();
+    await loadDirModal(cur);
+    return;
+  }
+  if (act === "dir-nav") {
+    const p = btn.dataset.path;
+    if (p) await loadDirModal(p);
+    return;
+  }
+  if (act === "close-dir-modal") {
+    document.getElementById("dirModal")?.classList.remove("open");
+    return;
+  }
+  if (act === "choose-dir") {
+    const inp = document.getElementById("recDirInput");
+    if (inp && browseCurrentPath) inp.value = browseCurrentPath;
+    document.getElementById("dirModal")?.classList.remove("open");
     return;
   }
   if (act === "save-rec-dir") {

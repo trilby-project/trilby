@@ -169,9 +169,28 @@ def test_http_ui_markers_endpoints_require_token(tmp_path: Path, monkeypatch) ->
         st, out = call("POST", "/api/recordings-dir", {"path": str(new_dir)})
         assert st == 200 and out["ok"] is True
         assert new_dir.is_dir()
+
+        assert call("GET", f"/api/fs/list?path={tmp_path}", with_token=False)[0] == 403
+        st, listing = call("GET", f"/api/fs/list?path={tmp_path}")
+        assert st == 200 and listing["path"] == str(tmp_path)
+        assert any(d["name"] == "custom_recordings" for d in listing["dirs"])
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_marker_output_paths_preserve_crop_blur_and_subs() -> None:
+    from trilby.hub.markers import _build_marker_output_path
+
+    p_crop = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="crop", subs=False)
+    p_blur = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="blur", subs=False)
+    p_crop_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="crop", subs=True)
+    p_blur_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="blur", subs=True)
+    assert len({p_crop, p_blur, p_crop_subs, p_blur_subs}) == 4
+    assert p_crop.endswith("_abcd1234_crop.mp4")
+    assert p_blur.endswith("_abcd1234_blur.mp4")
+    assert p_crop_subs.endswith("_abcd1234_crop_subs.mp4")
+    assert p_blur_subs.endswith("_abcd1234_blur_subs.mp4")
 
 
 def test_cue_marker_utc_podman_filename_and_unique_outputs(tmp_path: Path) -> None:

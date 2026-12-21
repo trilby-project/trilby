@@ -17,6 +17,7 @@ from trilby.hub import (
     hub_cameras,
     hub_clear_markers,
     hub_clip_marker,
+    hub_list_dirs,
     hub_mark,
     hub_markers,
     hub_record,
@@ -31,6 +32,7 @@ from trilby.hub import (
     hub_set_segment,
     hub_status,
     hub_stop,
+    hub_transcribe_marker_cli,
     hub_ui,
     hub_up,
     hub_urls,
@@ -425,6 +427,14 @@ def main(argv: list[str] | None = None) -> int:
     hub_rdir_p = hub_sub.add_parser("recordings-dir", help="Set and persist the fMP4 recordings destination folder.")
     hub_rdir_p.add_argument("path", help="Target directory path (created if it does not exist).")
 
+    hub_trm_p = hub_sub.add_parser("transcribe", help="Transcribe a saved cue marker segment (.srt, .ass, .json).")
+    hub_trm_p.add_argument("marker_id", help="Cue marker ID (from `trilby hub markers`).")
+    hub_trm_p.add_argument("--lang", default="es", help="Language code (default: es).")
+    hub_trm_p.add_argument("--model", default="small", help="Whisper model (default: small).")
+
+    hub_lsd_p = hub_sub.add_parser("ls-dirs", help="List directories as JSON (used by Cockpit folder picker).")
+    hub_lsd_p.add_argument("path", nargs="?", default=None, help="Directory path to inspect.")
+
     hub_rel_p = hub_sub.add_parser(
         "relay",
         help="Manage RTMP multistream destinations (YouTube, Twitch, Cloudflare, Kick) via ffmpeg -c:v copy.",
@@ -647,6 +657,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.hub_action == "recordings-dir":
             return hub_set_recordings_dir(args.path)
+        if args.hub_action == "transcribe":
+            return hub_transcribe_marker_cli(marker_id=args.marker_id, lang=args.lang, model=args.model)
+        if args.hub_action == "ls-dirs":
+            return hub_list_dirs(args.path)
         if args.hub_action == "relay":
             if args.relay_action == "add":
                 return hub_relay_add(

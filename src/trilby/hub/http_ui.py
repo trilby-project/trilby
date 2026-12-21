@@ -28,6 +28,7 @@ from trilby.hub.markers import (
     hub_clear_markers,
     hub_remove_marker,
     hub_render_marker,
+    hub_transcribe_marker,
 )
 from trilby.hub.runtime import (
     _detect_lan_ip,
@@ -36,6 +37,7 @@ from trilby.hub.runtime import (
     hub_set_segment,
     hub_stop,
     hub_up,
+    list_directories_data,
 )
 from trilby.hub.streams import (
     get_cameras_data,
@@ -235,6 +237,10 @@ def create_hub_http_server(
             if route == "/api/markers":
                 self._send_json(HTTPStatus.OK, get_markers_data())
                 return
+            if route == "/api/fs/list":
+                q_path = urllib.parse.parse_qs(parts.query).get("path", [""])[0]
+                self._send_json(HTTPStatus.OK, list_directories_data(q_path))
+                return
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
@@ -414,6 +420,24 @@ def create_hub_http_server(
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "output_file": rendered, "error": None if rc == 0 else err_txt},
+                )
+                return
+
+            if route == "/api/markers/transcribe":
+                mid = str(data.get("id", "")).strip()
+                if not mid:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "id is required"})
+                    return
+                lang = str(data.get("lang", "es")).strip() or "es"
+                model = str(data.get("model", "small")).strip() or "small"
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    rc, srt_file = hub_transcribe_marker(marker_id=mid, lang=lang, model=model)
+                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "transcript_file": srt_file, "error": None if rc == 0 else err_txt},
                 )
                 return
 

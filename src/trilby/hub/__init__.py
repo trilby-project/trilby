@@ -12,6 +12,8 @@ from trilby.hub.markers import (
     hub_markers,
     hub_remove_marker,
     hub_render_marker,
+    hub_transcribe_marker,
+    hub_transcribe_marker_cli,
 )
 from trilby.hub.runtime import (
     _api_request,
@@ -20,11 +22,13 @@ from trilby.hub.runtime import (
     _pid_alive,
     _select_runtime,
     build_stream_urls,
+    hub_list_dirs,
     hub_set_recordings_dir,
     hub_set_segment,
     hub_stop,
     hub_up,
     hub_urls,
+    list_directories_data,
     reap_children,
 )
 from trilby.hub.storage import (
@@ -118,6 +122,7 @@ __all__ = [
     "hub_cameras",
     "hub_clear_markers",
     "hub_clip_marker",
+    "hub_list_dirs",
     "hub_mark",
     "hub_markers",
     "hub_record",
@@ -133,8 +138,11 @@ __all__ = [
     "hub_set_segment",
     "hub_status",
     "hub_stop",
+    "hub_transcribe_marker",
+    "hub_transcribe_marker_cli",
     "hub_ui",
     "hub_up",
     "hub_urls",
+    "list_directories_data",
     "reap_children",
 ]

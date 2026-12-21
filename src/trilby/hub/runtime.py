@@ -447,6 +447,55 @@ def hub_set_recordings_dir(recordings_dir: str, api_base: str = DEFAULT_API_BASE
     return 0
 
 
+def list_directories_data(path_str: str | None = None) -> dict[str, Any]:
+    """List subdirectories of `path_str` for the safe UI folder picker (both :8765 and Cockpit)."""
+    home = Path.home().resolve()
+    raw = (path_str or "").strip()
+    target = Path(raw).expanduser() if raw else home
+    try:
+        target = target.resolve()
+    except OSError:
+        target = home
+    while not target.is_dir() and target != target.parent:
+        target = target.parent
+    if not target.is_dir():
+        target = home
+
+    dirs: list[dict[str, str]] = []
+    try:
+        for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+            if entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_dir():
+                    dirs.append({"name": entry.name, "path": str(entry)})
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+    quick: list[dict[str, str]] = [{"name": "Home", "path": str(home)}]
+    for cand in ("Vídeos", "Videos"):
+        p = home / cand
+        if p.is_dir():
+            quick.append({"name": cand, "path": str(p)})
+    for extra_name, extra_path in (("Disks (/run/media)", Path("/run/media") / home.name), ("Mounts (/mnt)", Path("/mnt"))):
+        if extra_path.is_dir():
+            quick.append({"name": extra_name, "path": str(extra_path)})
+
+    return {
+        "path": str(target),
+        "parent": str(target.parent) if target.parent != target else None,
+        "dirs": dirs[:200],
+        "quick": quick,
+    }
+
+
+def hub_list_dirs(path_str: str | None = None) -> int:
+    print(json.dumps(list_directories_data(path_str), ensure_ascii=False))
+    return 0
+
+
 def build_stream_urls(stream_name: str = "cam1") -> dict[str, Any]:
     clean_stream = _validate_stream_name(stream_name)
     lan_ip = _detect_lan_ip()
