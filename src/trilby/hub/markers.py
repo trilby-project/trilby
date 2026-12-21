@@ -6,9 +6,11 @@ import json
 import re
 import secrets
 import shlex
+import shutil
+import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +22,9 @@ from trilby.hub.storage import (
     atomic_write_private_text,
 )
 
-# MediaMTX default filename pattern: %Y-%m-%d_%H-%M-%S.mp4 (local wall clock)
+# MediaMTX default filename pattern: %Y-%m-%d_%H-%M-%S.mp4
 _MEDIAMTX_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:\.\d+)?$")
+_SAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def _fmt_offset(seconds: int | None) -> str:
@@ -32,19 +35,58 @@ def _fmt_offset(seconds: int | None) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
 
-def _parse_block_start_epoch(mp4_path: Path) -> float:
-    """Derive the recording block's start epoch from MediaMTX filename or file mtime."""
+def _probe_media_duration(mp4_path: Path) -> float | None:
+    """Return exact duration in seconds of an fMP4 file via `ffprobe` (timezone-independent)."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        res = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(mp4_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            val = float(res.stdout.strip())
+            if val >= 0.0:
+                return val
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def _parse_block_start_epoch(mp4_path: Path, now_ts: float | None = None) -> float:
+    """Derive recording block start epoch, handling both local-time and UTC (Podman) filenames."""
+    now = time.time() if now_ts is None else now_ts
     m = _MEDIAMTX_TS_RE.match(mp4_path.stem)
     if m:
         try:
-            dt = datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S")
-            return dt.timestamp()
+            naive = datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S")
+            local_ts = naive.timestamp()
+            utc_ts = naive.replace(tzinfo=timezone.utc).timestamp()
+            # Pick whichever interpretation is not in the future (or closest to `now`).
+            # This fixes Podman containers writing UTC filenames on non-UTC hosts!
+            candidates = [ts for ts in (local_ts, utc_ts) if ts <= now + 5.0]
+            if candidates:
+                return max(candidates)
+            return min((local_ts, utc_ts), key=lambda ts: abs(now - ts))
         except ValueError:
             pass
     try:
         return mp4_path.stat().st_mtime
     except OSError:
-        return time.time()
+        return now
 
 
 def _find_active_recording_block(
@@ -62,20 +104,51 @@ def _find_active_recording_block(
     if not mp4s:
         return None, None, None
 
+    now = time.time() if now_ts is None else now_ts
     # Sort newest first by parsed start time (falling back to mtime)
-    mp4s.sort(key=lambda p: (_parse_block_start_epoch(p), p.name), reverse=True)
+    mp4s.sort(key=lambda p: (_parse_block_start_epoch(p, now_ts=now), p.name), reverse=True)
     active = mp4s[0]
     prev = mp4s[1] if len(mp4s) > 1 else None
-    now = time.time() if now_ts is None else now_ts
-    start_ts = _parse_block_start_epoch(active)
+
+    # Prefer ffprobe duration when `now_ts` wasn't overridden by a deterministic unit test:
+    # ffprobe reads the exact fMP4 duration written so far, 100% immune to container timezones.
+    if now_ts is None:
+        probed = _probe_media_duration(active)
+        if probed is not None and probed > 0.0:
+            return active, prev, int(round(probed))
+
+    start_ts = _parse_block_start_epoch(active, now_ts=now)
     offset_sec = max(0, int(round(now - start_ts)))
     return active, prev, offset_sec
 
 
-def _build_clip_command(file_path: str | None, clip_start: int | None, duration: int) -> str | None:
+def _build_marker_output_path(
+    file_path: str | None,
+    stream: str,
+    marker_id: str,
+    label: str,
+    recordings_dir: str | None = None,
+) -> str | None:
+    if not file_path:
+        return None
+    slug = _SAFE_SLUG_RE.sub("_", (label or "clip").strip().lower()).strip("_")[:24] or "clip"
+    base = Path(recordings_dir or _get_recordings_dir_str()).expanduser()
+    clips_dir = base / "clips"
+    return str(clips_dir / f"{stream}_{slug}_{marker_id}.mp4")
+
+
+def _build_clip_command(
+    file_path: str | None,
+    clip_start: int | None,
+    duration: int,
+    output_path: str | None = None,
+) -> str | None:
     if not file_path or clip_start is None:
         return None
-    return f"trilby clip {shlex.quote(file_path)} -s {clip_start} -t {duration}"
+    cmd = f"trilby clip {shlex.quote(file_path)} -s {clip_start} -t {duration}"
+    if output_path:
+        cmd += f" -o {shlex.quote(output_path)}"
+    return cmd
 
 
 def _load_markers_list(markers_file: Path | None = None) -> list[dict[str, Any]]:
@@ -104,28 +177,37 @@ def get_markers_data(
     items.sort(key=lambda m: float(m.get("created_at", 0.0)), reverse=True)
     out: list[dict[str, Any]] = []
     for m in items[: max(1, limit)]:
+        mid = str(m.get("id", ""))
+        mstream = str(m.get("stream", ""))
+        mlabel = str(m.get("label", ""))
         offset_sec = m.get("offset_sec")
         clip_start = m.get("clip_start")
         duration = int(m.get("duration", 30))
-        file_str = m.get("file")
+        file_str = str(m["file"]) if m.get("file") else None
+        out_path = str(m["output_path"]) if m.get("output_path") else _build_marker_output_path(
+            file_str, mstream, mid, mlabel
+        )
         out.append(
             {
-                "id": str(m.get("id", "")),
-                "stream": str(m.get("stream", "")),
-                "label": str(m.get("label", "")),
+                "id": mid,
+                "stream": mstream,
+                "label": mlabel,
                 "created_at": float(m.get("created_at", 0.0)),
                 "created_iso": str(m.get("created_iso", "")),
-                "file": str(file_str) if file_str else None,
+                "file": file_str,
                 "prev_file": str(m["prev_file"]) if m.get("prev_file") else None,
                 "offset_sec": int(offset_sec) if isinstance(offset_sec, (int, float)) else None,
                 "offset_fmt": _fmt_offset(int(offset_sec) if isinstance(offset_sec, (int, float)) else None),
                 "pre_roll": int(m.get("pre_roll", 15)),
                 "duration": duration,
                 "clip_start": int(clip_start) if isinstance(clip_start, (int, float)) else None,
+                "output_path": out_path,
+                "rendered_file": str(m["rendered_file"]) if m.get("rendered_file") else None,
                 "clip_cmd": _build_clip_command(
-                    str(file_str) if file_str else None,
+                    file_str,
                     int(clip_start) if isinstance(clip_start, (int, float)) else None,
                     duration,
+                    output_path=out_path,
                 ),
             }
         )
@@ -160,37 +242,47 @@ def hub_add_marker(
     active_mp4, prev_mp4, offset_sec = _find_active_recording_block(
         clean_stream,
         recordings_dir=recordings_dir,
-        now_ts=now,
+        now_ts=now_ts,
     )
     clip_start = max(0, offset_sec - pre_roll) if offset_sec is not None else None
     crosses_boundary = offset_sec is not None and offset_sec < pre_roll and prev_mp4 is not None
+    mid = secrets.token_hex(4)
+    file_str = str(active_mp4) if active_mp4 else None
+    out_path = _build_marker_output_path(
+        file_str,
+        clean_stream,
+        mid,
+        clean_label or "Highlight",
+        recordings_dir=recordings_dir,
+    )
 
     entry: dict[str, Any] = {
-        "id": secrets.token_hex(4),
+        "id": mid,
         "stream": clean_stream,
         "label": clean_label or "Highlight",
         "created_at": now,
         "created_iso": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S"),
-        "file": str(active_mp4) if active_mp4 else None,
+        "file": file_str,
         "prev_file": str(prev_mp4) if crosses_boundary else None,
         "offset_sec": offset_sec,
         "pre_roll": int(pre_roll),
         "duration": int(duration),
         "clip_start": clip_start,
+        "output_path": out_path,
+        "rendered_file": None,
     }
 
     markers = _load_markers_list(markers_file=markers_file)
     markers.append(entry)
-    # Keep the latest 500 markers to avoid unbounded file growth
     if len(markers) > 500:
         markers = markers[-500:]
     _save_markers_list(markers, markers_file=markers_file)
 
-    clip_cmd = _build_clip_command(entry["file"], clip_start, int(duration))
+    clip_cmd = _build_clip_command(file_str, clip_start, int(duration), output_path=out_path)
     entry["offset_fmt"] = _fmt_offset(offset_sec)
     entry["clip_cmd"] = clip_cmd
 
-    print(f"Marker [{entry['id']}] saved on '{clean_stream}': {entry['label']}")
+    print(f"Marker [{mid}] saved on '{clean_stream}': {entry['label']}")
     if active_mp4 and offset_sec is not None:
         print(f"  Block:  {active_mp4.name} @ {entry['offset_fmt']} (pre-roll -{pre_roll}s -> start {clip_start}s)")
         if crosses_boundary and prev_mp4:
@@ -216,6 +308,80 @@ def hub_mark(
         pre_roll=pre_roll,
         duration=duration,
         recordings_dir=recordings_dir,
+        markers_file=markers_file,
+    )
+    return rc
+
+
+def hub_render_marker(
+    marker_id: str,
+    layout: str = "crop",
+    subs: bool = False,
+    clean_audio: bool = False,
+    markers_file: Path | None = None,
+) -> tuple[int, str | None]:
+    """Render a vertical 9:16 MP4 clip directly from a saved cue marker."""
+    from trilby.clip import run_clip
+
+    clean_id = (marker_id or "").strip()
+    if not clean_id:
+        print("ERROR: Marker ID is required.", file=sys.stderr)
+        return 1, None
+
+    if layout not in ("crop", "blur"):
+        print("ERROR: layout must be 'crop' or 'blur'.", file=sys.stderr)
+        return 1, None
+
+    markers = _load_markers_list(markers_file=markers_file)
+    target = next((m for m in markers if str(m.get("id", "")) == clean_id), None)
+    if target is None:
+        print(f"ERROR: Marker '{clean_id}' not found.", file=sys.stderr)
+        return 1, None
+
+    src_file = target.get("file")
+    if not src_file or not Path(str(src_file)).is_file():
+        print(f"ERROR: Recording file for marker '{clean_id}' does not exist: {src_file}", file=sys.stderr)
+        return 1, None
+
+    clip_start = int(target.get("clip_start") or 0)
+    duration = int(target.get("duration") or 30)
+    out_path = str(target.get("output_path") or _build_marker_output_path(
+        str(src_file),
+        str(target.get("stream", "cam1")),
+        clean_id,
+        str(target.get("label", "clip")),
+    ))
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+
+    rc = run_clip(
+        input_file=str(src_file),
+        start=str(clip_start),
+        duration=str(duration),
+        layout=layout,
+        output_path=out_path,
+        subs=subs,
+        clean_audio=clean_audio,
+    )
+    if rc == 0:
+        target["rendered_file"] = out_path
+        target["output_path"] = out_path
+        _save_markers_list(markers, markers_file=markers_file)
+        return 0, out_path
+    return rc, None
+
+
+def hub_clip_marker(
+    marker_id: str,
+    layout: str = "crop",
+    subs: bool = False,
+    clean_audio: bool = False,
+    markers_file: Path | None = None,
+) -> int:
+    rc, _ = hub_render_marker(
+        marker_id=marker_id,
+        layout=layout,
+        subs=subs,
+        clean_audio=clean_audio,
         markers_file=markers_file,
     )
     return rc
@@ -268,6 +434,8 @@ def hub_markers(
     print(f"Saved Cue Markers ({len(items)}):")
     for m in items:
         print(f"  [{m['id']}] {m['created_iso']}  {m['stream']} @ {m['offset_fmt']}  —  {m['label']}")
-        if m["clip_cmd"]:
+        if m["rendered_file"]:
+            print(f"         Rendered: {m['rendered_file']}")
+        elif m["clip_cmd"]:
             print(f"         {m['clip_cmd']}")
     return 0

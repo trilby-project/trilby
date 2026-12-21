@@ -16,6 +16,7 @@ from trilby.hub import (
     hub_add_camera,
     hub_cameras,
     hub_clear_markers,
+    hub_clip_marker,
     hub_mark,
     hub_markers,
     hub_record,
@@ -26,6 +27,7 @@ from trilby.hub import (
     hub_relay_stop,
     hub_remove_camera,
     hub_remove_marker,
+    hub_set_recordings_dir,
     hub_set_segment,
     hub_status,
     hub_stop,
@@ -414,6 +416,15 @@ def main(argv: list[str] | None = None) -> int:
     hub_marks_p.add_argument("--remove", default=None, dest="remove_marker_id", help="Remove a marker by ID.")
     hub_marks_p.add_argument("--clear", action="store_true", dest="clear_markers", help="Clear all markers (or for --stream).")
 
+    hub_clip_p = hub_sub.add_parser("clip", help="Render a vertical 9:16 clip directly from a saved cue marker ID.")
+    hub_clip_p.add_argument("marker_id", help="Cue marker ID (from `trilby hub markers`).")
+    hub_clip_p.add_argument("--layout", choices=("crop", "blur"), default="crop", help="Vertical layout (default: crop).")
+    hub_clip_p.add_argument("--subs", action="store_true", help="Burn animated vertical .ass subtitles.")
+    hub_clip_p.add_argument("--clean-audio", action="store_true", dest="hub_clip_clean", help="Clean voice audio with DeepFilterNet.")
+
+    hub_rdir_p = hub_sub.add_parser("recordings-dir", help="Set and persist the fMP4 recordings destination folder.")
+    hub_rdir_p.add_argument("path", help="Target directory path (created if it does not exist).")
+
     hub_rel_p = hub_sub.add_parser(
         "relay",
         help="Manage RTMP multistream destinations (YouTube, Twitch, Cloudflare, Kick) via ffmpeg -c:v copy.",
@@ -627,6 +638,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.clear_markers:
                 return hub_clear_markers(stream=args.stream)
             return hub_markers(stream=args.stream, as_json=args.markers_json)
+        if args.hub_action == "clip":
+            return hub_clip_marker(
+                marker_id=args.marker_id,
+                layout=args.layout,
+                subs=args.subs,
+                clean_audio=args.hub_clip_clean,
+            )
+        if args.hub_action == "recordings-dir":
+            return hub_set_recordings_dir(args.path)
         if args.hub_action == "relay":
             if args.relay_action == "add":
                 return hub_relay_add(

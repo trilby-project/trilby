@@ -165,6 +165,13 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
             <option value="60">60s</option>
           </select>
         </div>
+        <div class="field">
+          <label for="mkLayout">Layout</label>
+          <select id="mkLayout">
+            <option value="crop" selected>9:16 crop</option>
+            <option value="blur">9:16 blur</option>
+          </select>
+        </div>
         <button type="button" class="mark-btn" data-action="add-marker">&#9733; Mark Now</button>
       </div>
       <div id="mkMsg" class="msg"></div>
@@ -178,7 +185,14 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
         <input id="camName" type="text" value="cam1" style="width:180px;" />
       </div>
       <div id="urlsArea"></div>
-      <div class="meta" id="recDirLine"></div>
+      <div class="form-row" style="margin-top:14px;margin-bottom:0;">
+        <div class="field" style="flex:1;min-width:260px;">
+          <label for="recDirInput">Recordings folder (fMP4 + rendered clips)</label>
+          <input id="recDirInput" type="text" placeholder="/home/user/Videos/TrilbyHub" style="width:100%;" />
+        </div>
+        <button type="button" class="primary" data-action="save-rec-dir">Apply</button>
+      </div>
+      <div id="recDirMsg" class="msg"></div>
     </section>
   </div>
 
@@ -435,6 +449,22 @@ const Transport = {
       return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
     }
     return await httpPost("/api/markers/clear", {});
+  },
+
+  async renderMarker(id, layout) {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "clip", id, "--layout", layout || "crop"]);
+      return { ok: r.ok, output_file: null, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/markers/render", { id, layout: layout || "crop" });
+  },
+
+  async setRecordingsDir(path) {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "recordings-dir", path]);
+      return { ok: r.ok, message: r.out, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/recordings-dir", { path });
   }
 };
 
@@ -654,14 +684,21 @@ function renderMarkers(data) {
           ? `start ${m.clip_start}s · ${m.duration}s (-${m.pre_roll}s pre-roll)`
           : "timestamp only";
         const copyBtn = m.clip_cmd
-          ? `<button type="button" class="primary" data-action="copy" data-copy="${esc(m.clip_cmd)}">Copy trilby clip</button>`
+          ? `<button type="button" data-action="copy" data-copy="${esc(m.clip_cmd)}">Copy CLI</button>`
+          : "";
+        const renderBtn = m.file
+          ? `<button type="button" class="ok-btn" data-action="render-marker" data-id="${esc(m.id)}">Render Clip</button>`
           : `<button type="button" disabled style="opacity:0.45;">No file</button>`;
+        const renderedInfo = m.rendered_file
+          ? `<div class="meta" style="color:var(--ok);margin-top:2px;">Saved: ${esc(m.rendered_file.split("/").pop())}</div>`
+          : "";
         return `<tr>
           <td><strong>${esc(m.offset_fmt || "—")}</strong><div class="meta" style="margin-top:2px;">${esc(m.created_iso)}</div></td>
           <td><strong>${esc(m.stream)}</strong></td>
           <td>${esc(m.label)}</td>
-          <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div></td>
-          <td style="display:flex;gap:6px;">
+          <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div>${renderedInfo}</td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${renderBtn}
             ${copyBtn}
             <button type="button" class="danger" data-action="remove-marker" data-id="${esc(m.id)}">&times;</button>
           </td>
@@ -683,7 +720,7 @@ async function pollStatus() {
     const upEl = document.getElementById("hubUptime");
     const toggleBtn = document.getElementById("hubToggleBtn");
     const meta = document.getElementById("metaLine");
-    const recLine = document.getElementById("recDirLine");
+    const recInput = document.getElementById("recDirInput");
 
     if (data.online) {
       dot.className = "dot on";
@@ -718,7 +755,9 @@ async function pollStatus() {
       }
       meta.textContent = `MediaMTX offline (${data.error}). Click Start Hub to launch.`;
     }
-    recLine.textContent = `Native fMP4 recordings folder: ${data.recordings_dir}`;
+    if (recInput && data.recordings_dir && document.activeElement !== recInput) {
+      recInput.value = data.recordings_dir;
+    }
     const segSel = document.getElementById("segSelect");
     if (segSel && data.segment_duration && Array.from(segSel.options).some(o => o.value === data.segment_duration)) {
       segSel.value = data.segment_duration;
@@ -936,6 +975,55 @@ document.addEventListener("click", async (ev) => {
     if (!confirm("Clear all saved cue markers?")) return;
     await Transport.clearMarkers();
     await pollStatus();
+    return;
+  }
+  if (act === "render-marker") {
+    const id = btn.dataset.id;
+    if (!id) return;
+    const layout = document.getElementById("mkLayout")?.value || "crop";
+    const msg = document.getElementById("mkMsg");
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Rendering...";
+    if (msg) {
+      msg.className = "msg";
+      msg.textContent = `Rendering 9:16 (${layout}) clip for marker ${id}...`;
+    }
+    try {
+      const out = await Transport.renderMarker(id, layout);
+      if (msg) {
+        msg.className = out.ok ? "msg ok" : "msg err";
+        msg.textContent = out.ok
+          ? (out.output_file ? `Clip rendered: ${out.output_file}` : `Clip rendered for marker ${id}.`)
+          : (out.error || "Failed to render clip.");
+      }
+      await pollStatus();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+    return;
+  }
+  if (act === "save-rec-dir") {
+    const inp = document.getElementById("recDirInput");
+    const msg = document.getElementById("recDirMsg");
+    const val = (inp?.value || "").trim();
+    if (!val) {
+      if (msg) { msg.className = "msg err"; msg.textContent = "Please enter a folder path."; }
+      return;
+    }
+    btn.disabled = true;
+    if (msg) { msg.className = "msg"; msg.textContent = "Saving recordings folder..."; }
+    try {
+      const out = await Transport.setRecordingsDir(val);
+      if (msg) {
+        msg.className = out.ok ? "msg ok" : "msg err";
+        msg.textContent = out.ok ? (out.message || `Saved: ${val}`) : (out.error || "Failed to save folder.");
+      }
+      await pollStatus();
+    } finally {
+      btn.disabled = false;
+    }
   }
 });
 

@@ -129,8 +129,10 @@ def test_cue_marker_without_recording_and_crud(tmp_path: Path) -> None:
 
 def test_http_ui_markers_endpoints_require_token(tmp_path: Path, monkeypatch) -> None:
     import trilby.hub.markers as markers_mod
+    import trilby.hub.storage as storage_mod
 
     monkeypatch.setattr(markers_mod, "MARKERS_FILE", tmp_path / "markers.json")
+    monkeypatch.setattr(storage_mod, "STATE_FILE", tmp_path / "state.json")
     server, token = create_hub_http_server("127.0.0.1", 0, csrf_token="mk-tok")
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -162,6 +164,53 @@ def test_http_ui_markers_endpoints_require_token(tmp_path: Path, monkeypatch) ->
         st, out = call("POST", "/api/markers/remove", {"id": mid})
         assert st == 200 and out["ok"] is True
         assert call("GET", "/api/markers")[1] == []
+
+        new_dir = tmp_path / "custom_recordings"
+        st, out = call("POST", "/api/recordings-dir", {"path": str(new_dir)})
+        assert st == 200 and out["ok"] is True
+        assert new_dir.is_dir()
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cue_marker_utc_podman_filename_and_unique_outputs(tmp_path: Path) -> None:
+    """Podman containers write UTC filenames; markers must compute real offset and unique -o paths."""
+    from datetime import timezone
+
+    rec_dir = tmp_path / "rec"
+    cam_dir = rec_dir / "cam1"
+    cam_dir.mkdir(parents=True)
+    markers_file = tmp_path / "markers.json"
+
+    utc_start = datetime(2026, 12, 21, 21, 50, 0, tzinfo=timezone.utc)
+    active_mp4 = cam_dir / utc_start.strftime("%Y-%m-%d_%H-%M-%S.mp4")
+    active_mp4.write_bytes(b"fmp4")
+
+    # 95 seconds after UTC start -> offset must be 95s (01:35), NOT clamped to 0!
+    rc1, m1 = hub_add_marker(
+        stream="cam1",
+        label="Marca 1",
+        pre_roll=15,
+        duration=30,
+        recordings_dir=str(rec_dir),
+        markers_file=markers_file,
+        now_ts=utc_start.timestamp() + 95,
+    )
+    rc2, m2 = hub_add_marker(
+        stream="cam1",
+        label="Marca 2",
+        pre_roll=15,
+        duration=30,
+        recordings_dir=str(rec_dir),
+        markers_file=markers_file,
+        now_ts=utc_start.timestamp() + 140,
+    )
+    assert rc1 == 0 and m1 is not None
+    assert rc2 == 0 and m2 is not None
+    assert m1["offset_sec"] == 95 and m1["clip_start"] == 80
+    assert m2["offset_sec"] == 140 and m2["clip_start"] == 125
+    assert m1["output_path"] != m2["output_path"]
+    assert "/clips/" in str(m1["output_path"])
+    assert "-o " in str(m1["clip_cmd"])
+

@@ -27,8 +27,16 @@ from trilby.hub.markers import (
     hub_add_marker,
     hub_clear_markers,
     hub_remove_marker,
+    hub_render_marker,
 )
-from trilby.hub.runtime import _detect_lan_ip, _detect_tailscale_ip, hub_set_segment, hub_stop, hub_up
+from trilby.hub.runtime import (
+    _detect_lan_ip,
+    _detect_tailscale_ip,
+    hub_set_recordings_dir,
+    hub_set_segment,
+    hub_stop,
+    hub_up,
+)
 from trilby.hub.streams import (
     get_cameras_data,
     get_hub_status_data,
@@ -382,6 +390,42 @@ def create_hub_http_server(
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "error": None if rc == 0 else msg},
+                )
+                return
+
+            if route == "/api/markers/render":
+                mid = str(data.get("id", "")).strip()
+                if not mid:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "id is required"})
+                    return
+                layout = str(data.get("layout", "crop")).strip() or "crop"
+                subs = bool(data.get("subs", False))
+                clean_audio = bool(data.get("clean_audio", False))
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    rc, rendered = hub_render_marker(
+                        marker_id=mid,
+                        layout=layout,
+                        subs=subs,
+                        clean_audio=clean_audio,
+                    )
+                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "output_file": rendered, "error": None if rc == 0 else err_txt},
+                )
+                return
+
+            if route == "/api/recordings-dir":
+                path_val = str(data.get("path", "")).strip()
+                if not path_val:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "path is required"})
+                    return
+                rc, msg = _run_capturing_err(hub_set_recordings_dir, path_val)
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "message": msg if rc == 0 else None, "error": None if rc == 0 else msg},
                 )
                 return
 

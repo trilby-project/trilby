@@ -280,6 +280,9 @@ def hub_up(
                     img_to_run = fallback_latest
 
             print(f"==> Starting MediaMTX via rootless Podman ({img_to_run})...")
+            tz_mount: list[str] = []
+            if Path("/etc/localtime").exists():
+                tz_mount = ["-v", "/etc/localtime:/etc/localtime:ro"]
             cmd = [
                 podman,
                 "run",
@@ -289,6 +292,7 @@ def hub_up(
                 "--network=host",
                 "--security-opt",
                 "label=disable",
+                *tz_mount,
                 "-v",
                 f"{MEDIAMTX_YML}:/mediamtx.yml:ro",
                 "-v",
@@ -416,6 +420,31 @@ def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> 
         return 0
     print(f"WARN: Saved {norm}, but MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
     return 1
+
+
+def hub_set_recordings_dir(recordings_dir: str, api_base: str = DEFAULT_API_BASE) -> int:
+    """Persist a custom fMP4 recordings directory (creating it if needed)."""
+    raw = (recordings_dir or "").strip()
+    if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        print("ERROR: Recordings folder path is empty or contains invalid characters.", file=sys.stderr)
+        return 1
+    target = Path(raw).expanduser().resolve()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"ERROR: Cannot create recordings folder '{target}': {exc}", file=sys.stderr)
+        return 1
+
+    state = _load_state()
+    state["recordings_dir"] = str(target)
+    _save_state(state)
+
+    code, _ = _api_request("GET", "/v3/config/global/get", api_base=api_base, timeout=1.0)
+    if code == 200:
+        print(f"Recordings folder saved: {target} (restart Hub — Stop -> Start — to apply).")
+    else:
+        print(f"Recordings folder saved: {target}")
+    return 0
 
 
 def build_stream_urls(stream_name: str = "cam1") -> dict[str, Any]:
