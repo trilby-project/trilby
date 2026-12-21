@@ -64,6 +64,9 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   button.danger {{ border-color: #7f1d1d; color: #fca5a5; }}
   button.danger:hover {{ background: #7f1d1d; color: #fff; }}
   button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
+  button.mark-btn {{ background: #3b2f0b; border-color: #a16207; color: #fde047; }}
+  button.mark-btn:hover {{ background: #524110; }}
+  .timer {{ font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 0.78rem; opacity: 0.92; margin-left: 2px; }}
   .url-row {{ display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }}
   .url-label {{ width: 175px; font-size: 0.82rem; color: var(--muted); flex-shrink: 0; }}
   .url-val {{ flex: 1; font-family: ui-monospace, monospace; font-size: 0.82rem; background: #10131a; border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; overflow-x: auto; white-space: nowrap; }}
@@ -98,7 +101,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
     </div>
     <div class="header-right">
       <button type="button" id="hubToggleBtn" class="ok-btn" data-action="hub-control" data-arg="up">Start Hub</button>
-      <div class="badge"><span class="dot" id="hubDot"></span><span id="hubState">Checking</span></div>
+      <div class="badge"><span class="dot" id="hubDot"></span><span id="hubState">Checking</span><span id="hubUptime" class="timer live-timer" style="display:none;"></span></div>
     </div>
   </header>
 
@@ -127,6 +130,45 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
         </span>
       </h2>
       <div id="streamsArea" class="empty">Loading...</div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Cue Markers (Live &rarr; <code>trilby clip</code>)</span>
+        <button type="button" class="danger" data-action="clear-markers" style="font-size:0.75rem;padding:4px 9px;">Clear All</button>
+      </h2>
+      <div class="form-row">
+        <div class="field">
+          <label for="mkStream">Stream</label>
+          <input id="mkStream" type="text" value="cam1" style="width:120px;" />
+        </div>
+        <div class="field" style="flex:1;min-width:190px;">
+          <label for="mkLabel">Event Note (optional)</label>
+          <input id="mkLabel" type="text" placeholder="Triple / Key quote / Highlight" style="width:100%;" />
+        </div>
+        <div class="field">
+          <label for="mkPreRoll">Pre-roll</label>
+          <select id="mkPreRoll">
+            <option value="5">-5s</option>
+            <option value="10">-10s</option>
+            <option value="15" selected>-15s</option>
+            <option value="30">-30s</option>
+            <option value="60">-60s</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mkDur">Clip Length</label>
+          <select id="mkDur">
+            <option value="15">15s</option>
+            <option value="30" selected>30s</option>
+            <option value="45">45s</option>
+            <option value="60">60s</option>
+          </select>
+        </div>
+        <button type="button" class="mark-btn" data-action="add-marker">&#9733; Mark Now</button>
+      </div>
+      <div id="mkMsg" class="msg"></div>
+      <div id="markersArea" class="empty">No cue markers yet. Click <strong>&#9733; Mark</strong> during a recording to bookmark moments for <code>trilby clip</code>.</div>
     </section>
 
     <section class="card">
@@ -364,8 +406,56 @@ const Transport = {
       return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
     }
     return await httpPost(`/api/relays/${action}`, { name });
+  },
+
+  async addMarker(payload) {
+    if (MODE === "cockpit") {
+      const args = [
+        "hub", "mark", payload.stream, payload.label || "",
+        "--pre-roll", String(payload.pre_roll ?? 15),
+        "--duration", String(payload.duration ?? 30)
+      ];
+      const r = await runCockpitCli(args);
+      return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/markers/add", payload);
+  },
+
+  async removeMarker(id) {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "markers", "--remove", id]);
+      return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/markers/remove", { id });
+  },
+
+  async clearMarkers() {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "markers", "--clear"]);
+      return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/markers/clear", {});
   }
 };
+
+function fmtElapsed(sinceEpoch) {
+  if (!sinceEpoch || !Number.isFinite(Number(sinceEpoch))) return "";
+  const total = Math.max(0, Math.floor(Date.now() / 1000 - Number(sinceEpoch)));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = n => String(n).padStart(2, "0");
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+function tickTimers() {
+  document.querySelectorAll(".live-timer[data-since]").forEach(el => {
+    const since = Number(el.dataset.since);
+    if (!since) return;
+    const prefix = el.dataset.prefix || "";
+    el.textContent = prefix + fmtElapsed(since);
+  });
+}
 
 function switchTab(name) {
   currentTab = name;
@@ -450,9 +540,12 @@ function renderRelays(data) {
         const btn = r.running
           ? `<button type="button" class="rec-on" data-action="relay-op" data-op="stop" data-name="${esc(r.name)}">STOP</button>`
           : `<button type="button" class="ok-btn" data-action="relay-op" data-op="start" data-name="${esc(r.name)}">START LIVE</button>`;
+        const timerSpan = (r.running && r.started_at)
+          ? ` <span class="timer live-timer" data-since="${esc(r.started_at)}">${esc(fmtElapsed(r.started_at))}</span>`
+          : "";
         return `<tr>
           <td><strong>${esc(r.name)}</strong></td>
-          <td><span class="badge"><span class="dot ${r.running ? "rec" : ""}"></span>${r.running ? "STREAMING" : "STOPPED"}</span></td>
+          <td><span class="badge"><span class="dot ${r.running ? "rec" : ""}"></span>${r.running ? "STREAMING" : "STOPPED"}${timerSpan}</span></td>
           <td>${esc(r.stream)}</td>
           <td style="font-family:ui-monospace,monospace;font-size:0.8rem;">${esc(r.url_masked)}</td>
           <td style="display:flex;gap:6px;">
@@ -544,6 +637,40 @@ function renderMultiview(force) {
   }).join("");
 }
 
+function renderMarkers(data) {
+  const area = document.getElementById("markersArea");
+  if (!area) return;
+  const items = (data && data.markers) ? data.markers : [];
+  if (!items.length) {
+    area.innerHTML = `<div class="empty">No cue markers yet. Click <strong>&#9733; Mark</strong> during a recording to bookmark moments for <code>trilby clip</code>.</div>`;
+    return;
+  }
+  area.innerHTML = `<table>
+    <thead><tr><th>Time</th><th>Stream</th><th>Note</th><th>Recording Block</th><th>Actions</th></tr></thead>
+    <tbody>
+      ${items.map(m => {
+        const fname = m.file ? m.file.split("/").pop() : "No active fMP4";
+        const rangeInfo = (m.clip_start !== null && m.clip_start !== undefined)
+          ? `start ${m.clip_start}s · ${m.duration}s (-${m.pre_roll}s pre-roll)`
+          : "timestamp only";
+        const copyBtn = m.clip_cmd
+          ? `<button type="button" class="primary" data-action="copy" data-copy="${esc(m.clip_cmd)}">Copy trilby clip</button>`
+          : `<button type="button" disabled style="opacity:0.45;">No file</button>`;
+        return `<tr>
+          <td><strong>${esc(m.offset_fmt || "—")}</strong><div class="meta" style="margin-top:2px;">${esc(m.created_iso)}</div></td>
+          <td><strong>${esc(m.stream)}</strong></td>
+          <td>${esc(m.label)}</td>
+          <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div></td>
+          <td style="display:flex;gap:6px;">
+            ${copyBtn}
+            <button type="button" class="danger" data-action="remove-marker" data-id="${esc(m.id)}">&times;</button>
+          </td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  </table>`;
+}
+
 async function pollStatus() {
   if (pollInFlight) return;
   pollInFlight = true;
@@ -553,6 +680,7 @@ async function pollStatus() {
 
     const dot = document.getElementById("hubDot");
     const st = document.getElementById("hubState");
+    const upEl = document.getElementById("hubUptime");
     const toggleBtn = document.getElementById("hubToggleBtn");
     const meta = document.getElementById("metaLine");
     const recLine = document.getElementById("recDirLine");
@@ -560,6 +688,16 @@ async function pollStatus() {
     if (data.online) {
       dot.className = "dot on";
       st.textContent = "Trilby Hub is ONLINE";
+      if (upEl) {
+        if (data.hub_started_at) {
+          upEl.dataset.since = String(data.hub_started_at);
+          upEl.dataset.prefix = " · ";
+          upEl.textContent = " · " + fmtElapsed(data.hub_started_at);
+          upEl.style.display = "inline";
+        } else {
+          upEl.style.display = "none";
+        }
+      }
       if (toggleBtn) {
         toggleBtn.textContent = "Stop Hub";
         toggleBtn.className = "danger";
@@ -569,6 +707,10 @@ async function pollStatus() {
     } else {
       dot.className = "dot";
       st.textContent = "Trilby Hub OFFLINE";
+      if (upEl) {
+        upEl.removeAttribute("data-since");
+        upEl.style.display = "none";
+      }
       if (toggleBtn) {
         toggleBtn.textContent = "Start Hub";
         toggleBtn.className = "ok-btn";
@@ -599,14 +741,19 @@ async function pollStatus() {
               : `<button type="button" data-action="toggle-rec" data-name="${esc(p.name)}" data-rec="0">REC (fMP4)</button>`;
             const prevUrl = `http://${host}:8889/${encodeURIComponent(p.name)}`;
             const hlsUrl = `http://${host}:8888/${encodeURIComponent(p.name)}`;
+            const since = p.recording ? (p.rec_started_at || p.ready_at) : (p.ready ? p.ready_at : null);
+            const tSpan = since
+              ? ` <span class="timer live-timer" data-since="${esc(since)}">${esc(fmtElapsed(since))}</span>`
+              : "";
             return `<tr>
               <td><strong>${esc(p.name)}</strong></td>
-              <td><span class="badge"><span class="dot ${p.recording ? "rec" : (p.ready ? "on" : "")}"></span>${p.recording ? "REC" : (p.ready ? "LIVE" : "IDLE")}</span></td>
+              <td><span class="badge"><span class="dot ${p.recording ? "rec" : (p.ready ? "on" : "")}"></span>${p.recording ? "REC" : (p.ready ? "LIVE" : "IDLE")}${tSpan}</span></td>
               <td>${esc(p.source_type)}</td>
               <td>${mb} MB</td>
               <td>${p.readers_count}</td>
-              <td style="display:flex;gap:6px;">
+              <td style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${recBtn}
+                <button type="button" class="mark-btn" data-action="quick-mark" data-name="${esc(p.name)}">&#9733; Mark</button>
                 <button type="button" data-action="open-url" data-url="${esc(prevUrl)}">WebRTC</button>
                 <button type="button" data-action="open-url" data-url="${esc(hlsUrl)}">HLS</button>
               </td>
@@ -616,6 +763,7 @@ async function pollStatus() {
       </table>`;
     }
     refreshUrls();
+    renderMarkers(data);
     renderRelays(data);
     renderCameras(data);
     if (currentTab === "multiview") {
@@ -752,6 +900,42 @@ document.addEventListener("click", async (ev) => {
     msg.className = out.ok ? "msg ok" : "msg err";
     msg.textContent = out.ok ? `Relay '${name}': ${op} OK.` : (out.error || `Failed to ${op} '${name}'.`);
     await pollStatus();
+    return;
+  }
+  if (act === "quick-mark" || act === "add-marker") {
+    const stream = act === "quick-mark"
+      ? (btn.dataset.name || "cam1")
+      : ((document.getElementById("mkStream")?.value || "cam1").trim() || "cam1");
+    const label = (document.getElementById("mkLabel")?.value || "").trim();
+    const pre_roll = Number(document.getElementById("mkPreRoll")?.value || 15);
+    const duration = Number(document.getElementById("mkDur")?.value || 30);
+    const msg = document.getElementById("mkMsg");
+    if (msg) {
+      msg.className = "msg";
+      msg.textContent = `Saving cue marker on '${stream}'...`;
+    }
+    const out = await Transport.addMarker({ stream, label, pre_roll, duration });
+    if (msg) {
+      msg.className = out.ok ? "msg ok" : "msg err";
+      msg.textContent = out.ok ? `Marker saved on '${stream}'.` : (out.error || "Failed to save marker.");
+    }
+    if (out.ok && document.getElementById("mkLabel")) {
+      document.getElementById("mkLabel").value = "";
+    }
+    await pollStatus();
+    return;
+  }
+  if (act === "remove-marker") {
+    const id = btn.dataset.id;
+    if (!id) return;
+    await Transport.removeMarker(id);
+    await pollStatus();
+    return;
+  }
+  if (act === "clear-markers") {
+    if (!confirm("Clear all saved cue markers?")) return;
+    await Transport.clearMarkers();
+    await pollStatus();
   }
 });
 
@@ -767,6 +951,8 @@ document.getElementById("segSelect")?.addEventListener("change", async (ev) => {
   g.className = out.ok ? "msg ok" : "msg err";
   g.textContent = out.ok ? `fMP4 recording block size set to ${val}.` : (out.error || "Failed.");
 });
+
+setInterval(tickTimers, 1000);
 
 if (MODE === "cockpit" && typeof cockpit !== "undefined") {
   cockpit.transport.wait(async () => {

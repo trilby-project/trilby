@@ -260,6 +260,8 @@ def hub_up(
                 "segment_duration": norm_seg,
                 "retention": norm_ret,
                 "config_file": str(MEDIAMTX_YML),
+                "started_at": time.time(),
+                "rec_started_at": {},
             }
         )
 
@@ -370,11 +372,17 @@ def hub_stop() -> int:
                 with contextlib.suppress(OSError):
                     os.kill(int(rpid), signal.SIGTERM)
                     print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
-            if rpid is not None:
+            if rpid is not None or rcfg.get("started_at") is not None:
                 rcfg["pid"] = None
+                rcfg["started_at"] = None
                 changed = True
         if changed:
             _save_relays(relays)
+        state = _load_state()
+        if state.get("started_at") is not None or state.get("rec_started_at"):
+            state["started_at"] = None
+            state["rec_started_at"] = {}
+            _save_state(state)
         reap_children()
         return 0
 

@@ -15,6 +15,9 @@ from trilby.extract import run_extract
 from trilby.hub import (
     hub_add_camera,
     hub_cameras,
+    hub_clear_markers,
+    hub_mark,
+    hub_markers,
     hub_record,
     hub_relay_add,
     hub_relay_list,
@@ -22,6 +25,7 @@ from trilby.hub import (
     hub_relay_start,
     hub_relay_stop,
     hub_remove_camera,
+    hub_remove_marker,
     hub_set_segment,
     hub_status,
     hub_stop,
@@ -383,6 +387,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     hub_seg_p.add_argument("duration", help="Block duration (e.g. 5m, 10m, 15m, 30m, 1h).")
 
+    hub_mark_p = hub_sub.add_parser(
+        "mark",
+        help="Drop a live cue marker on a recording stream for fast `trilby clip` extraction.",
+    )
+    hub_mark_p.add_argument("stream", help="Stream path name (e.g. cam1, pgm).")
+    hub_mark_p.add_argument("label", nargs="?", default="", help="Optional event note (e.g. 'Goal', 'Key quote').")
+    hub_mark_p.add_argument(
+        "--pre-roll",
+        type=int,
+        default=15,
+        dest="pre_roll",
+        help="Seconds before the marked moment to start the clip (default: 15).",
+    )
+    hub_mark_p.add_argument(
+        "--duration",
+        type=int,
+        default=30,
+        dest="mark_duration",
+        help="Suggested clip duration in seconds (default: 30).",
+    )
+
+    hub_marks_p = hub_sub.add_parser("markers", help="List, remove, or clear saved live cue markers.")
+    hub_marks_p.add_argument("--stream", default=None, help="Filter by stream name.")
+    hub_marks_p.add_argument("--json", action="store_true", dest="markers_json", help="Output markers as JSON.")
+    hub_marks_p.add_argument("--remove", default=None, dest="remove_marker_id", help="Remove a marker by ID.")
+    hub_marks_p.add_argument("--clear", action="store_true", dest="clear_markers", help="Clear all markers (or for --stream).")
+
     hub_rel_p = hub_sub.add_parser(
         "relay",
         help="Manage RTMP multistream destinations (YouTube, Twitch, Cloudflare, Kick) via ffmpeg -c:v copy.",
@@ -583,6 +614,19 @@ def main(argv: list[str] | None = None) -> int:
             return hub_record(args.stream, args.state)
         if args.hub_action == "segment":
             return hub_set_segment(args.duration)
+        if args.hub_action == "mark":
+            return hub_mark(
+                stream=args.stream,
+                label=args.label,
+                pre_roll=args.pre_roll,
+                duration=args.mark_duration,
+            )
+        if args.hub_action == "markers":
+            if args.remove_marker_id:
+                return hub_remove_marker(args.remove_marker_id)
+            if args.clear_markers:
+                return hub_clear_markers(stream=args.stream)
+            return hub_markers(stream=args.stream, as_json=args.markers_json)
         if args.hub_action == "relay":
             if args.relay_action == "add":
                 return hub_relay_add(

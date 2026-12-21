@@ -22,6 +22,12 @@ from typing import Any
 import urllib.parse
 
 from trilby import __version__
+from trilby.hub.markers import (
+    get_markers_data,
+    hub_add_marker,
+    hub_clear_markers,
+    hub_remove_marker,
+)
 from trilby.hub.runtime import _detect_lan_ip, _detect_tailscale_ip, hub_set_segment, hub_stop, hub_up
 from trilby.hub.streams import (
     get_cameras_data,
@@ -218,6 +224,9 @@ def create_hub_http_server(
             if route == "/api/relays":
                 self._send_json(HTTPStatus.OK, get_relays_data())
                 return
+            if route == "/api/markers":
+                self._send_json(HTTPStatus.OK, get_markers_data())
+                return
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
@@ -323,6 +332,55 @@ def create_hub_http_server(
                     rc, msg = _run_capturing_err(hub_relay_remove, rname)
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
+                    {"ok": rc == 0, "error": None if rc == 0 else msg},
+                )
+                return
+
+            if route == "/api/markers/add":
+                stream = str(data.get("stream", "")).strip()
+                if not stream:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "stream is required"})
+                    return
+                try:
+                    pre_roll = int(data.get("pre_roll", 15))
+                    duration = int(data.get("duration", 30))
+                except (TypeError, ValueError):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "pre_roll and duration must be integers"})
+                    return
+                label = str(data.get("label", ""))
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    rc, entry = hub_add_marker(
+                        stream=stream,
+                        label=label,
+                        pre_roll=pre_roll,
+                        duration=duration,
+                    )
+                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "marker": entry, "error": None if rc == 0 else err_txt},
+                )
+                return
+
+            if route == "/api/markers/remove":
+                mid = str(data.get("id", "")).strip()
+                if not mid:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "id is required"})
+                    return
+                rc, msg = _run_capturing_err(hub_remove_marker, mid)
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.NOT_FOUND,
+                    {"ok": rc == 0, "error": None if rc == 0 else msg},
+                )
+                return
+
+            if route == "/api/markers/clear":
+                stream = str(data.get("stream", "")).strip() or None
+                rc, msg = _run_capturing_err(hub_clear_markers, stream)
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "error": None if rc == 0 else msg},
                 )
                 return

@@ -37,6 +37,7 @@ trilby/
 │       ├── storage.py       # Private config (0700/0600), atomic writes, URL validation, YAML rendering, secret masking
 │       ├── runtime.py       # up/stop, Podman/native runtime, PID/zombie handling, LAN/Tailscale URLs
 │       ├── streams.py       # Status, recording, IP cameras, RTMP relays (multistream)
+│       ├── markers.py       # Live cue markers with pre-roll for `trilby clip`
 │       ├── http_ui.py       # Local web panel :8765 (token + Host/Origin checks, CSP)
 │       └── ui_assets.py     # Single shared HTML + studio.js for :8765 and Cockpit :9090
 ├── tests/                   # pytest suite (offline, no network)
@@ -126,6 +127,8 @@ trilby hub status [--json]
 trilby hub urls [cam1]
 trilby hub record <stream> on|off
 trilby hub segment 5m|10m|15m|30m|1h
+trilby hub mark <stream> [label] [--pre-roll 15] [--duration 30]
+trilby hub markers [--stream <name>] [--json] [--remove <id>] [--clear]
 trilby hub add <name> <rtsp-url> [--record] [--retention 7d]
 trilby hub remove <name>
 trilby hub cameras [--json]

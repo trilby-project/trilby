@@ -21,6 +21,7 @@ PID_FILE = CONFIG_DIR / "mediamtx.pid"
 STATE_FILE = CONFIG_DIR / "state.json"
 CAMERAS_FILE = CONFIG_DIR / "cameras.json"
 RELAYS_FILE = CONFIG_DIR / "relays.json"
+MARKERS_FILE = CONFIG_DIR / "markers.json"
 RELAYS_LOG_DIR = CONFIG_DIR / "relays"
 
 CONTAINER_NAME = "trilby-hub-mediamtx"

@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 from trilby.hub.http_ui import create_hub_http_server, hub_ui
+from trilby.hub.markers import (
+    get_markers_data,
+    hub_add_marker,
+    hub_clear_markers,
+    hub_mark,
+    hub_markers,
+    hub_remove_marker,
+)
 from trilby.hub.runtime import (
     _api_request,
     _detect_lan_ip,
@@ -25,6 +33,7 @@ from trilby.hub.storage import (
     DEFAULT_API_BASE,
     MEDIAMTX_IMAGE,
     MEDIAMTX_YML,
+    MARKERS_FILE,
     PID_FILE,
     RELAYS_FILE,
     RELAYS_LOG_DIR,
@@ -70,6 +79,7 @@ __all__ = [
     "DEFAULT_API_BASE",
     "MEDIAMTX_IMAGE",
     "MEDIAMTX_YML",
+    "MARKERS_FILE",
     "PID_FILE",
     "RELAYS_FILE",
     "RELAYS_LOG_DIR",
@@ -98,9 +108,14 @@ __all__ = [
     "ensure_private_dir",
     "get_cameras_data",
     "get_hub_status_data",
+    "get_markers_data",
     "get_relays_data",
     "hub_add_camera",
+    "hub_add_marker",
     "hub_cameras",
+    "hub_clear_markers",
+    "hub_mark",
+    "hub_markers",
     "hub_record",
     "hub_relay_add",
     "hub_relay_list",
@@ -108,6 +123,7 @@ __all__ = [
     "hub_relay_start",
     "hub_relay_stop",
     "hub_remove_camera",
+    "hub_remove_marker",
     "hub_set_segment",
     "hub_status",
     "hub_stop",

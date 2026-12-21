@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import shutil
 import signal
@@ -14,6 +15,7 @@ import time
 from typing import Any
 import urllib.parse
 
+from trilby.hub.markers import get_markers_data
 from trilby.hub.runtime import (
     _api_request,
     _detect_lan_ip,
@@ -31,27 +33,45 @@ from trilby.hub.storage import (
     _get_segment_duration_str,
     _load_cameras,
     _load_relays,
+    _load_state,
     _mask_rtmp_url,
     _mask_url_credentials,
     _normalize_duration,
     _save_cameras,
     _save_relays,
+    _save_state,
     _validate_media_url,
     _validate_stream_name,
 )
 
 
+def _parse_iso_epoch(raw: Any) -> float | None:
+    """Parse MediaMTX RFC3339/ISO-8601 timestamps (e.g. '...Z' or '+00:00') into epoch seconds."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    txt = raw.strip()
+    if txt.endswith("Z"):
+        txt = txt[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(txt).timestamp()
+    except ValueError:
+        return None
+
+
 def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
     """Query MediaMTX REST API and return normalized status dictionary."""
+    state = _load_state()
     code, paths_resp = _api_request("GET", "/v3/paths/list", api_base=api_base)
     if code != 200:
         return {
             "online": False,
             "api_base": api_base,
             "error": paths_resp.get("error", f"HTTP {code}"),
+            "hub_started_at": None,
             "paths": [],
             "cameras": get_cameras_data(api_base=api_base, live_paths={}),
             "relays": get_relays_data(),
+            "markers": get_markers_data(),
             "segment_duration": _get_segment_duration_str(),
             "lan_ip": _detect_lan_ip(),
             "tailscale_ip": _detect_tailscale_ip(),
@@ -65,31 +85,43 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
             if isinstance(item, dict) and "name" in item:
                 rec_map[str(item["name"])] = bool(item.get("record", False))
 
+    rec_started_map = state.get("rec_started_at") if isinstance(state.get("rec_started_at"), dict) else {}
     paths_out: list[dict[str, Any]] = []
     live_map: dict[str, dict[str, Any]] = {}
     for item in (paths_resp.get("items") or []) if isinstance(paths_resp, dict) else []:
         name = str(item.get("name", ""))
         source = item.get("source") or {}
         readers = item.get("readers") or []
+        ready = bool(item.get("ready", False))
+        ready_at = _parse_iso_epoch(item.get("readyTime")) if ready else None
+        is_rec = rec_map.get(name, False)
+        rec_since = rec_started_map.get(name) if is_rec else None
+        if is_rec and rec_since is None:
+            rec_since = ready_at
         entry = {
             "name": name,
-            "ready": bool(item.get("ready", False)),
+            "ready": ready,
+            "ready_at": ready_at,
             "source_type": str(source.get("type", "none")) if isinstance(source, dict) else "none",
             "tracks": list(item.get("tracks") or []),
             "bytes_received": int(item.get("bytesReceived", 0)),
             "bytes_sent": int(item.get("bytesSent", 0)),
             "readers_count": len(readers),
-            "recording": rec_map.get(name, False),
+            "recording": is_rec,
+            "rec_started_at": float(rec_since) if isinstance(rec_since, (int, float)) else None,
         }
         paths_out.append(entry)
         live_map[name] = entry
 
+    raw_hub_started = state.get("started_at")
     return {
         "online": True,
         "api_base": api_base,
+        "hub_started_at": float(raw_hub_started) if isinstance(raw_hub_started, (int, float)) else None,
         "paths": paths_out,
         "cameras": get_cameras_data(api_base=api_base, live_paths=live_map, rec_map=rec_map),
         "relays": get_relays_data(),
+        "markers": get_markers_data(),
         "segment_duration": _get_segment_duration_str(),
         "lan_ip": _detect_lan_ip(),
         "tailscale_ip": _detect_tailscale_ip(),
@@ -163,6 +195,17 @@ def hub_record(
         code, resp = _api_request("POST", f"/v3/config/paths/add/{safe_name}", payload, api_base=api_base)
 
     if code in (200, 201):
+        state_data = _load_state()
+        rec_ts = state_data.get("rec_started_at")
+        if not isinstance(rec_ts, dict):
+            rec_ts = {}
+        if enabled:
+            rec_ts[clean_name] = time.time()
+        else:
+            rec_ts.pop(clean_name, None)
+        state_data["rec_started_at"] = rec_ts
+        _save_state(state_data)
+
         status_str = "ON (fMP4)" if enabled else "OFF"
         print(f"Recording for '{clean_name}': {status_str}")
         if enabled:
@@ -328,6 +371,7 @@ def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
     for name, cfg in sorted(relays.items()):
         pid = cfg.get("pid")
         running = _pid_alive(pid, expected_comm="ffmpeg")
+        started_at = cfg.get("started_at")
         out.append(
             {
                 "name": name,
@@ -336,6 +380,7 @@ def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
                 "audio_copy": bool(cfg.get("audio_copy", False)),
                 "running": running,
                 "pid": int(pid) if (running and isinstance(pid, int)) else None,
+                "started_at": float(started_at) if (running and isinstance(started_at, (int, float))) else None,
             }
         )
     return out
@@ -463,6 +508,7 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
         return 1
 
     cfg["pid"] = proc.pid
+    cfg["started_at"] = time.time()
     _save_relays(relays, relays_file=relays_file)
     print(f"RTMP relay '{clean_name}' STREAMING (PID {proc.pid}) -> {_mask_rtmp_url(str(cfg['url']))}")
     return 0
@@ -496,6 +542,7 @@ def hub_relay_stop(name: str, relays_file: Path | None = None) -> int:
         print(f"RTMP relay '{clean_name}' was already stopped.")
 
     cfg["pid"] = None
+    cfg["started_at"] = None
     _save_relays(relays, relays_file=relays_file)
     return 0
 

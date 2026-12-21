@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.9.2
+Version:        0.9.3
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -65,6 +65,10 @@ fi
 %{_bindir}/trilby
 
 %changelog
+* Mon Dec 21 2026 Trilby Project <trilbynews@gmail.com> - 0.9.3-1
+- Add live HH:MM:SS timers for Hub uptime, LIVE/REC streams, and RTMP multistream relays
+- Add live cue markers (`trilby hub mark`/`markers` + UI `★ Mark`) with configurable pre-roll for `trilby clip`
+- Unify Start/Stop Hub into a single dynamic toggle button and add Tailscale WebRTC Preview URL
 * Sat Dec 19 2026 Trilby Project <trilbynews@gmail.com> - 0.9.2-1
 - Split hub into focused modules with a single shared XSS-free UI for :8765 and Cockpit
 - Harden web panel (CSRF token, Host/Origin checks, CSP, body limits) and private config storage (0700/0600, atomic writes)
