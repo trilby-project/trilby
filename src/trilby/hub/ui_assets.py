@@ -126,7 +126,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
       <h2>
         <span>Live Streams &amp; Native fMP4 Recording</span>
         <span class="mv-toolbar">
-          <label for="segSelect" style="font-size:0.78rem;color:var(--muted);">REC block (fMP4):</label>
+          <label for="segSelect" style="font-size:0.78rem;color:var(--muted);">REC block:</label>
           <select id="segSelect">
             <option value="5m">5 min</option>
             <option value="10m" selected>10 min</option>
