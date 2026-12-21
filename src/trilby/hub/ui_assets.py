@@ -1091,6 +1091,8 @@ document.addEventListener("click", async (ev) => {
           : (out.error || "Failed to render clip.");
       }
       await pollStatus();
+    } catch (e) {
+      if (msg) { msg.className = "msg err"; msg.textContent = `Render error: ${e.message || e}`; }
     } finally {
       btn.disabled = false;
       btn.textContent = oldText;
@@ -1117,6 +1119,8 @@ document.addEventListener("click", async (ev) => {
           : (out.error || "Failed to transcribe marker.");
       }
       await pollStatus();
+    } catch (e) {
+      if (msg) { msg.className = "msg err"; msg.textContent = `Transcribe error: ${e.message || e}`; }
     } finally {
       btn.disabled = false;
       btn.textContent = oldText;

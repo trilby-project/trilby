@@ -478,7 +478,7 @@ def hub_transcribe_marker(
             srt_path=str(srt_path),
             json_path=str(json_path),
             ass_path=str(ass_path),
-            burn=False,
+            burn=None,
         )
     if rc == 0:
         target["transcript_file"] = str(srt_path)

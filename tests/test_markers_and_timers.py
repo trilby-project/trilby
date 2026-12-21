@@ -193,6 +193,48 @@ def test_marker_output_paths_preserve_crop_blur_and_subs() -> None:
     assert p_blur_subs.endswith("_abcd1234_blur_subs.mp4")
 
 
+def test_hub_transcribe_marker_passes_burn_none(tmp_path: Path, monkeypatch) -> None:
+    import trilby.hub.markers as markers_mod
+    import trilby.transcribe as transcribe_mod
+
+    rec_dir = tmp_path / "rec"
+    cam_dir = rec_dir / "cam1"
+    cam_dir.mkdir(parents=True)
+    mp4 = cam_dir / "2026-12-21_19-32-16.mp4"
+    mp4.write_bytes(b"fake")
+    markers_file = tmp_path / "markers.json"
+
+    rc, entry = hub_add_marker(
+        stream="cam1",
+        label="Test",
+        recordings_dir=str(rec_dir),
+        markers_file=markers_file,
+        now_ts=datetime(2026, 12, 21, 19, 33, 0).timestamp(),
+    )
+    assert rc == 0 and entry is not None
+
+    monkeypatch.setattr(markers_mod, "_get_recordings_dir_str", lambda: str(rec_dir))
+    monkeypatch.setattr(markers_mod.shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+
+    class _FakeProc:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(markers_mod.subprocess, "run", lambda *a, **k: _FakeProc())
+    captured: dict = {}
+
+    def fake_run_transcribe(**kwargs):
+        captured.update(kwargs)
+        assert kwargs.get("burn") is None, "burn must be None, not False"
+        return 0
+
+    monkeypatch.setattr(transcribe_mod, "run_transcribe", fake_run_transcribe)
+    rc2, srt = markers_mod.hub_transcribe_marker(entry["id"], markers_file=markers_file)
+    assert rc2 == 0 and srt is not None and srt.endswith(".srt")
+    assert captured["burn"] is None
+
+
+
 def test_cue_marker_utc_podman_filename_and_unique_outputs(tmp_path: Path) -> None:
     """Podman containers write UTC filenames; markers must compute real offset and unique -o paths."""
     from datetime import timezone
