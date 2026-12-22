@@ -51,6 +51,8 @@ and `trilby audio --install-env`.
 %install
 %pyproject_install
 %pyproject_save_files trilby
+# Install native Fedora/RHEL Cockpit tab automatically into /usr/share/cockpit/trilby-hub
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "from pathlib import Path; from trilby.cockpit_plugin import cockpit_install; raise SystemExit(cockpit_install(target_dir=Path('%{buildroot}%{_datadir}/cockpit/trilby-hub')))"
 
 %check
 %pyproject_check_import trilby
@@ -63,6 +65,8 @@ fi
 %doc README.md README.es.md AGENTS.md CONTRIBUTING.md CONTRIBUTING.es.md
 %doc docs/MANIFESTO.md docs/MANIFESTO.es.md docs/guides docs/manual
 %{_bindir}/trilby
+%dir %{_datadir}/cockpit
+%{_datadir}/cockpit/trilby-hub/
 
 %changelog
 * Mon Dec 21 2026 Trilby Project <trilbynews@gmail.com> - 0.9.3-1

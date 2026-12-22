@@ -193,7 +193,8 @@ trilby hub relay stop youtube
 # Abrir el panel web de estudio y Multiview (http://127.0.0.1:8765)
 trilby hub ui
 
-# Instalar la pestaña nativa en Cockpit (https://localhost:9090/trilby-hub)
+# Pestaña nativa en Cockpit (https://localhost:9090/trilby-hub)
+# Se instala automáticamente con el paquete RPM/COPR; solo hace falta en instalaciones desde código fuente:
 trilby hub cockpit install
 trilby hub cockpit status
 

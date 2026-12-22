@@ -193,7 +193,8 @@ trilby hub relay stop youtube
 # Start the local studio & live Multiview web UI (http://127.0.0.1:8765)
 trilby hub ui
 
-# Install the native Fedora / RHEL Cockpit sidebar tab (https://localhost:9090/trilby-hub)
+# Native Fedora / RHEL Cockpit sidebar tab (https://localhost:9090/trilby-hub)
+# Installed automatically by the RPM/COPR package; run manually for source/dev installs:
 trilby hub cockpit install
 trilby hub cockpit status
 
