@@ -14,6 +14,7 @@ from trilby.cockpit_plugin import cockpit_install, cockpit_status, cockpit_unins
 from trilby.extract import run_extract
 from trilby.hub import (
     hub_add_camera,
+    hub_add_usb,
     hub_cameras,
     hub_clear_markers,
     hub_clip_marker,
@@ -36,6 +37,10 @@ from trilby.hub import (
     hub_ui,
     hub_up,
     hub_urls,
+    hub_usb_list,
+    hub_usb_remove,
+    hub_usb_start,
+    hub_usb_stop,
 )
 from trilby.mcp import serve_stdio
 from trilby.mic import install_mic_plugin, mic_off, mic_on, mic_status
@@ -435,6 +440,41 @@ def main(argv: list[str] | None = None) -> int:
     hub_lsd_p = hub_sub.add_parser("ls-dirs", help="List directories as JSON (used by Cockpit folder picker).")
     hub_lsd_p.add_argument("path", nargs="?", default=None, help="Directory path to inspect.")
 
+    hub_addusb_p = hub_sub.add_parser(
+        "add-usb",
+        help="Add a direct USB webcam or HDMI-to-USB capture card (V4L2 -> MediaMTX RTSP).",
+    )
+    hub_addusb_p.add_argument("name", help="Stream path name (e.g. cam_usb, hdmi1).")
+    hub_addusb_p.add_argument("device", help="V4L2 device path (e.g. /dev/video0).")
+    hub_addusb_p.add_argument("--size", default="1920x1080", help="Resolution WxH (default: 1920x1080).")
+    hub_addusb_p.add_argument("--fps", type=int, default=30, help="Framerate (default: 30).")
+    hub_addusb_p.add_argument(
+        "--format",
+        default="mjpeg",
+        dest="usb_format",
+        choices=("mjpeg", "yuyv", "yuyv422", "nv12", "h264", "auto"),
+        help="V4L2 pixel format (default: mjpeg).",
+    )
+    hub_addusb_p.add_argument(
+        "--encoder",
+        default="auto",
+        choices=("auto", "vaapi", "nvenc", "cpu"),
+        help="Video encoder (default: auto -> vaapi/nvenc/cpu).",
+    )
+    hub_addusb_p.add_argument("--bitrate", default="6000k", help="Target bitrate (default: 6000k).")
+    hub_addusb_p.add_argument("--start", action="store_true", dest="usb_start_now", help="Start capturing immediately.")
+
+    hub_usb_p = hub_sub.add_parser("usb", help="List, start, stop, or remove USB/HDMI capture feeds.")
+    hub_usb_sub = hub_usb_p.add_subparsers(dest="usb_action", required=True)
+    usb_ls = hub_usb_sub.add_parser("list", help="List detected /dev/video* devices and configured USB feeds.")
+    usb_ls.add_argument("--json", action="store_true", dest="usb_json", help="Output as JSON.")
+    usb_st = hub_usb_sub.add_parser("start", help="Start a configured USB/HDMI capture feed.")
+    usb_st.add_argument("name", help="USB feed name.")
+    usb_sp = hub_usb_sub.add_parser("stop", help="Stop a running USB/HDMI capture feed.")
+    usb_sp.add_argument("name", help="USB feed name.")
+    usb_rm = hub_usb_sub.add_parser("remove", help="Stop and remove a USB/HDMI capture feed.")
+    usb_rm.add_argument("name", help="USB feed name.")
+
     hub_rel_p = hub_sub.add_parser(
         "relay",
         help="Manage RTMP multistream destinations (YouTube, Twitch, Cloudflare, Kick) via ffmpeg -c:v copy.",
@@ -661,6 +701,25 @@ def main(argv: list[str] | None = None) -> int:
             return hub_transcribe_marker_cli(marker_id=args.marker_id, lang=args.lang, model=args.model)
         if args.hub_action == "ls-dirs":
             return hub_list_dirs(args.path)
+        if args.hub_action == "add-usb":
+            return hub_add_usb(
+                name=args.name,
+                device=args.device,
+                size=args.size,
+                fps=args.fps,
+                input_format=args.usb_format,
+                encoder=args.encoder,
+                bitrate=args.bitrate,
+                start_now=args.usb_start_now,
+            )
+        if args.hub_action == "usb":
+            if args.usb_action == "start":
+                return hub_usb_start(args.name)
+            if args.usb_action == "stop":
+                return hub_usb_stop(args.name)
+            if args.usb_action == "remove":
+                return hub_usb_remove(args.name)
+            return hub_usb_list(as_json=args.usb_json)
         if args.hub_action == "relay":
             if args.relay_action == "add":
                 return hub_relay_add(

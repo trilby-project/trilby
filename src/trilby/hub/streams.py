@@ -16,6 +16,7 @@ from typing import Any
 import urllib.parse
 
 from trilby.hub.markers import get_markers_data
+from trilby.hub.usb_capture import get_usb_sources_data, list_v4l2_devices_data
 from trilby.hub.runtime import (
     _api_request,
     _detect_lan_ip,
@@ -72,6 +73,8 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
             "cameras": get_cameras_data(api_base=api_base, live_paths={}),
             "relays": get_relays_data(),
             "markers": get_markers_data(),
+            "usb_sources": get_usb_sources_data(),
+            "usb_devices": list_v4l2_devices_data(),
             "segment_duration": _get_segment_duration_str(),
             "lan_ip": _detect_lan_ip(),
             "tailscale_ip": _detect_tailscale_ip(),

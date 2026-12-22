@@ -62,13 +62,11 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   button {{ cursor: pointer; border: 1px solid #2E323E; background: #1E2028; color: #8E95A5; padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }}
   button:hover {{ background: #252832; border-color: #4B5263; color: #CBD5E1; }}
   button.is-active {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); box-shadow: 0 0 10px rgba(226, 232, 240, 0.14); }}
-  button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
-  button.primary:hover {{ background: #6c7cff; border-color: #6c7cff; color: #fff; }}
+  button.primary, button.ok-btn {{ background: rgba(34, 197, 94, 0.14); border-color: #22c55e; color: #4ade80; text-shadow: 0 0 8px rgba(34, 197, 94, 0.45); box-shadow: 0 0 10px rgba(34, 197, 94, 0.16); }}
+  button.primary:hover, button.ok-btn:hover {{ background: rgba(34, 197, 94, 0.28); border-color: #4ade80; color: #dcfce7; text-shadow: 0 0 10px rgba(74, 222, 128, 0.7); box-shadow: 0 0 14px rgba(34, 197, 94, 0.35); }}
   button.rec-off {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
   button.rec-off:hover {{ background: rgba(239, 68, 68, 0.18); border-color: #EF4444; color: #FCA5A5; }}
   button.rec-on {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; text-shadow: 0 0 8px rgba(239, 68, 68, 0.55); box-shadow: 0 0 12px rgba(239, 68, 68, 0.25); }}
-  button.ok-btn {{ background: rgba(34, 197, 94, 0.14); border-color: #22c55e; color: #4ade80; text-shadow: 0 0 8px rgba(34, 197, 94, 0.45); box-shadow: 0 0 10px rgba(34, 197, 94, 0.16); }}
-  button.ok-btn:hover {{ background: rgba(34, 197, 94, 0.28); border-color: #4ade80; color: #dcfce7; text-shadow: 0 0 10px rgba(74, 222, 128, 0.7); box-shadow: 0 0 14px rgba(34, 197, 94, 0.35); }}
   button.danger {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
   button.danger:hover {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; box-shadow: 0 0 10px rgba(239, 68, 68, 0.22); }}
   button.mark-btn, button.mark-row-btn {{ background: #1E2028; border-color: #2E323E; color: #8E95A5; }}
@@ -126,7 +124,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   <nav class="tabs">
     <button type="button" class="tab-btn active" data-action="switch-tab" data-tab="studio">Studio &amp; Streams</button>
     <button type="button" class="tab-btn" data-action="switch-tab" data-tab="relays">Multistream (RTMP)</button>
-    <button type="button" class="tab-btn" data-action="switch-tab" data-tab="cameras">IP Cameras</button>
+    <button type="button" class="tab-btn" data-action="switch-tab" data-tab="cameras">Cameras (IP &amp; USB)</button>
     <button type="button" class="tab-btn" data-action="switch-tab" data-tab="multiview">Multiview Mosaic</button>
   </nav>
 
@@ -312,6 +310,59 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
     <section class="card">
       <h2>Configured IP Cameras</h2>
       <div id="camerasArea" class="empty">No IP cameras configured yet.</div>
+    </section>
+
+    <section class="card">
+      <h2>USB Webcams &amp; HDMI Capture Cards (V4L2 Direct Ingest)</h2>
+      <div class="form-row">
+        <div class="field">
+          <label for="usbName">Stream Name</label>
+          <input id="usbName" type="text" placeholder="cam_usb" style="width:140px;" />
+        </div>
+        <div class="field" style="flex:1;min-width:220px;">
+          <label for="usbDeviceSel">USB / HDMI Device (<code>/dev/video*</code>)</label>
+          <select id="usbDeviceSel" style="width:100%;">
+            <option value="/dev/video0">/dev/video0</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="usbSize">Resolution</label>
+          <select id="usbSize">
+            <option value="1920x1080" selected>1920x1080</option>
+            <option value="1280x720">1280x720</option>
+            <option value="640x480">640x480</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="usbFps">FPS</label>
+          <select id="usbFps">
+            <option value="30" selected>30</option>
+            <option value="60">60</option>
+            <option value="25">25</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="usbFmt">Format</label>
+          <select id="usbFmt">
+            <option value="mjpeg" selected>mjpeg</option>
+            <option value="yuyv">yuyv</option>
+            <option value="auto">auto</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="usbEnc">Encoder</label>
+          <select id="usbEnc">
+            <option value="auto" selected>auto (VA-API/NVENC/CPU)</option>
+            <option value="vaapi">vaapi (Intel/AMD)</option>
+            <option value="nvenc">nvenc (NVIDIA)</option>
+            <option value="cpu">cpu (x264/openh264)</option>
+          </select>
+        </div>
+        <button type="button" class="primary" data-action="add-usb">Add &amp; Start</button>
+      </div>
+      <div class="meta">Pushes directly into Trilby Hub (<code>rtsp://127.0.0.1:8554/&lt;name&gt;</code>) without opening OBS — ready for REC, Multiview, and Multistream.</div>
+      <div id="usbMsg" class="msg"></div>
+      <div id="usbArea" class="empty" style="margin-top:10px;">No USB/HDMI capture feeds configured yet.</div>
     </section>
   </div>
 
@@ -548,6 +599,30 @@ const Transport = {
       return { ok: r.ok, message: r.out, error: r.ok ? null : (r.out || r.err) };
     }
     return await httpPost("/api/recordings-dir", { path });
+  },
+
+  async addUsb(payload) {
+    if (MODE === "cockpit") {
+      const args = [
+        "hub", "add-usb", payload.name, payload.device,
+        "--size", payload.size || "1920x1080",
+        "--fps", String(payload.fps || 30),
+        "--format", payload.input_format || "mjpeg",
+        "--encoder", payload.encoder || "auto",
+        "--start"
+      ];
+      const r = await runCockpitCli(args);
+      return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost("/api/usb/add", { ...payload, start: true });
+  },
+
+  async usbAction(action, name) {
+    if (MODE === "cockpit") {
+      const r = await runCockpitCli(["hub", "usb", action, name]);
+      return { ok: r.ok, error: r.ok ? null : (r.out || r.err) };
+    }
+    return await httpPost(`/api/usb/${action}`, { name });
   }
 };
 
@@ -755,6 +830,48 @@ function renderMultiview(force) {
   }).join("");
 }
 
+function renderUsb(data) {
+  const sel = document.getElementById("usbDeviceSel");
+  const devs = (data && data.usb_devices) ? data.usb_devices : [];
+  if (sel && devs.length && document.activeElement !== sel) {
+    const prevVal = sel.value;
+    const opts = devs.map(d => `<option value="${esc(d.device)}">${esc(d.device)} — ${esc(d.name)}</option>`).join("");
+    if (sel.dataset.sig !== opts) {
+      sel.dataset.sig = opts;
+      sel.innerHTML = opts;
+      if (devs.some(d => d.device === prevVal)) sel.value = prevVal;
+    }
+  }
+  const area = document.getElementById("usbArea");
+  if (!area) return;
+  const items = (data && data.usb_sources) ? data.usb_sources : [];
+  if (!items.length) {
+    area.innerHTML = `<div class="empty">No USB/HDMI capture feeds configured yet.</div>`;
+    return;
+  }
+  area.innerHTML = `<table>
+    <thead><tr><th>Stream</th><th>State</th><th>Device</th><th>Profile</th><th>Actions</th></tr></thead>
+    <tbody>
+      ${items.map(u => {
+        const btn = u.running
+          ? `<button type="button" class="rec-on" data-action="usb-op" data-op="stop" data-name="${esc(u.name)}">STOP</button>`
+          : `<button type="button" class="ok-btn" data-action="usb-op" data-op="start" data-name="${esc(u.name)}">START</button>`;
+        const stateTxt = u.running ? `LIVE (${u.encoder_active || u.encoder})` : "STOPPED";
+        return `<tr>
+          <td><strong>${esc(u.name)}</strong></td>
+          <td><span class="badge"><span class="dot ${u.running ? "on" : ""}"></span>${esc(stateTxt)}</span></td>
+          <td style="font-family:ui-monospace,monospace;font-size:0.8rem;">${esc(u.device)}</td>
+          <td>${esc(u.size)} @ ${u.fps}fps (${esc(u.input_format)})</td>
+          <td style="display:flex;gap:6px;">
+            ${btn}
+            <button type="button" class="danger" data-action="usb-op" data-op="remove" data-name="${esc(u.name)}">Remove</button>
+          </td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  </table>`;
+}
+
 function renderMarkers(data) {
   const area = document.getElementById("markersArea");
   if (!area) return;
@@ -913,6 +1030,7 @@ async function pollStatus() {
     renderMarkers(data);
     renderRelays(data);
     renderCameras(data);
+    renderUsb(data);
     if (currentTab === "multiview") {
       renderMultiview(false);
     }
@@ -1330,6 +1448,47 @@ document.addEventListener("click", async (ev) => {
     } finally {
       btn.disabled = false;
     }
+    return;
+  }
+  if (act === "add-usb") {
+    const msg = document.getElementById("usbMsg");
+    const name = (document.getElementById("usbName")?.value || "").trim();
+    const device = (document.getElementById("usbDeviceSel")?.value || "").trim();
+    const size = document.getElementById("usbSize")?.value || "1920x1080";
+    const fps = Number(document.getElementById("usbFps")?.value || 30);
+    const input_format = document.getElementById("usbFmt")?.value || "mjpeg";
+    const encoder = document.getElementById("usbEnc")?.value || "auto";
+    if (!name || !device) {
+      if (msg) { msg.className = "msg err"; msg.textContent = "Please provide a Stream Name and select a USB/HDMI device."; }
+      return;
+    }
+    btn.disabled = true;
+    if (msg) { msg.className = "msg"; msg.textContent = `Starting USB capture '${name}' (${device})...`; }
+    try {
+      const out = await Transport.addUsb({ name, device, size, fps, input_format, encoder });
+      if (msg) {
+        msg.className = out.ok ? "msg ok" : "msg err";
+        msg.textContent = out.ok ? `USB capture '${name}' is LIVE.` : (out.error || "Failed to start USB capture.");
+      }
+      if (out.ok && document.getElementById("usbName")) document.getElementById("usbName").value = "";
+      await pollStatus();
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (act === "usb-op") {
+    const op = btn.dataset.op;
+    const name = btn.dataset.name;
+    if (op === "remove" && !confirm(`Remove USB capture '${name}'?`)) return;
+    const msg = document.getElementById("usbMsg");
+    if (msg) { msg.className = "msg"; msg.textContent = `${op} '${name}'...`; }
+    const out = await Transport.usbAction(op, name);
+    if (msg) {
+      msg.className = out.ok ? "msg ok" : "msg err";
+      msg.textContent = out.ok ? `USB '${name}': ${op} OK.` : (out.error || `Failed to ${op} '${name}'.`);
+    }
+    await pollStatus();
   }
 });
 

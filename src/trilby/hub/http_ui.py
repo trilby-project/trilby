@@ -52,6 +52,14 @@ from trilby.hub.streams import (
     hub_relay_stop,
     hub_remove_camera,
 )
+from trilby.hub.usb_capture import (
+    get_usb_sources_data,
+    hub_add_usb,
+    hub_usb_remove,
+    hub_usb_start,
+    hub_usb_stop,
+    list_v4l2_devices_data,
+)
 from trilby.hub.ui_assets import render_studio_html, render_studio_js
 
 MAX_BODY_BYTES = 65536
@@ -297,6 +305,12 @@ def create_hub_http_server(
                 q_path = urllib.parse.parse_qs(parts.query).get("path", [""])[0]
                 self._send_json(HTTPStatus.OK, list_directories_data(q_path))
                 return
+            if route == "/api/usb":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"detected": list_v4l2_devices_data(), "sources": get_usb_sources_data()},
+                )
+                return
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
@@ -506,6 +520,51 @@ def create_hub_http_server(
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "message": msg if rc == 0 else None, "error": None if rc == 0 else msg},
+                )
+                return
+
+            if route == "/api/usb/add":
+                name = str(data.get("name", "")).strip()
+                device = str(data.get("device", "")).strip()
+                if not name or not device:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "name and device are required"})
+                    return
+                try:
+                    fps = int(data.get("fps", 30))
+                except (TypeError, ValueError):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "fps must be an integer"})
+                    return
+                rc, msg = _run_capturing_err(
+                    hub_add_usb,
+                    name=name,
+                    device=device,
+                    size=str(data.get("size", "1920x1080")),
+                    fps=fps,
+                    input_format=str(data.get("input_format", "mjpeg")),
+                    encoder=str(data.get("encoder", "auto")),
+                    bitrate=str(data.get("bitrate", "6000k")),
+                    start_now=bool(data.get("start", True)),
+                )
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
+                    {"ok": rc == 0, "error": None if rc == 0 else msg},
+                )
+                return
+
+            if route in ("/api/usb/start", "/api/usb/stop", "/api/usb/remove"):
+                uname = str(data.get("name", "")).strip()
+                if not uname:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "name is required"})
+                    return
+                if route.endswith("/start"):
+                    rc, msg = _run_capturing_err(hub_usb_start, uname)
+                elif route.endswith("/stop"):
+                    rc, msg = _run_capturing_err(hub_usb_stop, uname)
+                else:
+                    rc, msg = _run_capturing_err(hub_usb_remove, uname)
+                self._send_json(
+                    HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
+                    {"ok": rc == 0, "error": None if rc == 0 else msg},
                 )
                 return
 

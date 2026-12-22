@@ -388,6 +388,22 @@ def hub_stop() -> int:
                 changed = True
         if changed:
             _save_relays(relays)
+        from trilby.hub.usb_capture import _load_usb_sources, _save_usb_sources
+
+        usb_sources = _load_usb_sources()
+        usb_changed = False
+        for uname, ucfg in usb_sources.items():
+            upid = ucfg.get("pid")
+            if _pid_alive(upid, expected_comm="ffmpeg"):
+                with contextlib.suppress(OSError):
+                    os.kill(int(upid), signal.SIGTERM)
+                    print(f"Stopped USB capture '{uname}' (PID {upid}).")
+            if upid is not None or ucfg.get("encoder_active"):
+                ucfg["pid"] = None
+                ucfg["encoder_active"] = ""
+                usb_changed = True
+        if usb_changed:
+            _save_usb_sources(usb_sources)
         state = _load_state()
         if state.get("started_at") is not None or state.get("rec_started_at"):
             state["started_at"] = None

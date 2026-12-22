@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.9.4
+Version:        0.9.5
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -69,6 +69,9 @@ fi
 %{_datadir}/cockpit/trilby-hub/
 
 %changelog
+* Mon Dec 21 2026 Trilby Project <trilbynews@gmail.com> - 0.9.5-1
+- Add direct V4L2 USB webcam & HDMI-to-USB capture ingest (`trilby hub add-usb` / `usb` + Cameras UI) with automatic VA-API/NVENC/CPU encoding
+- Unify primary action buttons (`Apply`, `Add`, `Render Clip`) on the glowing green console style
 * Mon Dec 21 2026 Trilby Project <trilbynews@gmail.com> - 0.9.4-1
 - Add auto-reconnecting RTMP relay supervisor with exponential backoff and live RECONNECTING status
 - Add Clean Audio toggle and in-browser Clip Preview modal (Range streaming + Cockpit binary blob)

@@ -22,7 +22,9 @@ STATE_FILE = CONFIG_DIR / "state.json"
 CAMERAS_FILE = CONFIG_DIR / "cameras.json"
 RELAYS_FILE = CONFIG_DIR / "relays.json"
 MARKERS_FILE = CONFIG_DIR / "markers.json"
+USB_FILE = CONFIG_DIR / "usb.json"
 RELAYS_LOG_DIR = CONFIG_DIR / "relays"
+USB_LOG_DIR = CONFIG_DIR / "usb"
 
 CONTAINER_NAME = "trilby-hub-mediamtx"
 MEDIAMTX_IMAGE = os.environ.get("TRILBY_MEDIAMTX_IMAGE", "docker.io/bluenviron/mediamtx:1.12.2")

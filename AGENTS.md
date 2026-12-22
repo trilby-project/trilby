@@ -39,6 +39,7 @@ trilby/
 │       ├── streams.py       # Status, recording, IP cameras, RTMP relays (multistream)
 │       ├── relay_supervisor.py # Auto-reconnecting RTMP relay supervisor (exponential backoff)
 │       ├── markers.py       # Live cue markers with pre-roll for `trilby clip`
+│       ├── usb_capture.py   # Direct V4L2 USB webcam & HDMI capture card ingest (VA-API/NVENC/CPU)
 │       ├── http_ui.py       # Local web panel :8765 (token + Host/Origin checks, CSP)
 │       └── ui_assets.py     # Single shared HTML + studio.js for :8765 and Cockpit :9090
 ├── tests/                   # pytest suite (offline, no network)
@@ -131,6 +132,8 @@ trilby hub segment 5m|10m|15m|30m|1h
 trilby hub mark <stream> [label] [--pre-roll 15] [--duration 30]
 trilby hub markers [--stream <name>] [--json] [--remove <id>] [--clear]
 trilby hub add <name> <rtsp-url> [--record] [--retention 7d]
+trilby hub add-usb <name> /dev/video0 [--size 1920x1080] [--fps 30] [--encoder auto|vaapi|nvenc|cpu] [--start]
+trilby hub usb list|start|stop|remove ...
 trilby hub remove <name>
 trilby hub cameras [--json]
 trilby hub relay add|start|stop|remove|list ...
