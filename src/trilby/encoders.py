@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-_ENC_LINE_RE = re.compile(r"^\s*[VASF\.]{6}\s+([A-Za-z0-9_]+)\s+")
+_ENC_LINE_RE = re.compile(r"^\s*[VAS][A-Z\.]{5}\s+([A-Za-z0-9_-]+)\s+")
 
 
 @functools.lru_cache(maxsize=4)

@@ -19,6 +19,20 @@ from trilby.hub import (
 from trilby.hub.usb_capture import _validate_bitrate, _validate_size, _validate_v4l2_device
 
 
+def test_encoders_regex_parses_ffmpeg_flags() -> None:
+    from trilby.encoders import _ENC_LINE_RE
+
+    for line, expected in (
+        (" V....D libx264              libx264 H.264", "libx264"),
+        (" V....D libopenh264          OpenH264 H.264", "libopenh264"),
+        (" V....D h264_vaapi           H.264/AVC (VAAPI)", "h264_vaapi"),
+        (" V.S..D mpeg4                MPEG-4 part 2", "mpeg4"),
+        (" V....D libvpx-vp9           libvpx VP9", "libvpx-vp9"),
+    ):
+        m = _ENC_LINE_RE.match(line)
+        assert m is not None and m.group(1) == expected
+
+
 def test_usb_validators_reject_invalid_inputs() -> None:
     assert _validate_v4l2_device("/dev/video0") == "/dev/video0"
     with pytest.raises(ValueError):
