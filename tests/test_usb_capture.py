@@ -63,9 +63,11 @@ def test_build_usb_ffmpeg_cmd_all_encoders() -> None:
     assert "h264_nvenc" in cmd_nv
     assert "-g" in cmd_nv and cmd_nv[cmd_nv.index("-g") + 1] == "120"
 
-    cmd_cpu, enc_c = _build_usb_ffmpeg_cmd("ffmpeg", "/dev/video0", "cam_cpu", encoder="cpu", fps=30)
+    cmd_cpu, enc_c = _build_usb_ffmpeg_cmd("ffmpeg", "/dev/video0", "cam_cpu", encoder="cpu", fps=30, audio="default")
     assert enc_c == "cpu"
     assert "yuv420p" in cmd_cpu
+    assert "-f" in cmd_cpu and "pulse" in cmd_cpu
+    assert "-an" not in cmd_cpu
 
 
 def test_usb_persistence_crud(tmp_path: Path) -> None:

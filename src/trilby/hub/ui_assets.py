@@ -358,6 +358,13 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
             <option value="cpu">cpu (x264/openh264)</option>
           </select>
         </div>
+        <div class="field" style="min-width:190px;">
+          <label for="usbAudioSel">Audio (PipeWire / Mic)</label>
+          <select id="usbAudioSel" style="width:100%;">
+            <option value="default" selected>Default Mic (PipeWire)</option>
+            <option value="none">None (video only)</option>
+          </select>
+        </div>
         <button type="button" class="primary" data-action="add-usb">Add &amp; Start</button>
       </div>
       <div class="meta">Pushes directly into Trilby Hub (<code>rtsp://127.0.0.1:8554/&lt;name&gt;</code>) without opening OBS — ready for REC, Multiview, and Multistream.</div>
@@ -609,6 +616,7 @@ const Transport = {
         "--fps", String(payload.fps || 30),
         "--format", payload.input_format || "mjpeg",
         "--encoder", payload.encoder || "auto",
+        "--audio", payload.audio || "none",
         "--start"
       ];
       const r = await runCockpitCli(args);
@@ -842,6 +850,18 @@ function renderUsb(data) {
       if (devs.some(d => d.device === prevVal)) sel.value = prevVal;
     }
   }
+  const aSel = document.getElementById("usbAudioSel");
+  const aDevs = (data && data.usb_audio_sources) ? data.usb_audio_sources : [];
+  if (aSel && aDevs.length && document.activeElement !== aSel) {
+    const prevA = aSel.value;
+    const aOpts = aDevs.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+    if (aSel.dataset.sig !== aOpts) {
+      aSel.dataset.sig = aOpts;
+      aSel.innerHTML = aOpts;
+      if (aDevs.some(a => a.id === prevA)) aSel.value = prevA;
+      else aSel.value = "default";
+    }
+  }
   const area = document.getElementById("usbArea");
   if (!area) return;
   const items = (data && data.usb_sources) ? data.usb_sources : [];
@@ -1025,6 +1045,17 @@ async function pollStatus() {
           }).join("")}
         </tbody>
       </table>`;
+    }
+    if (data.online && Array.isArray(data.paths) && data.paths.length) {
+      const mkInp = document.getElementById("mkStream");
+      if (mkInp && document.activeElement !== mkInp) {
+        const cur = (mkInp.value || "").trim();
+        const names = data.paths.map(p => p.name);
+        if (!cur || !names.includes(cur)) {
+          const recPath = data.paths.find(p => p.recording);
+          mkInp.value = recPath ? recPath.name : data.paths[0].name;
+        }
+      }
     }
     refreshUrls();
     renderMarkers(data);
@@ -1458,6 +1489,7 @@ document.addEventListener("click", async (ev) => {
     const fps = Number(document.getElementById("usbFps")?.value || 30);
     const input_format = document.getElementById("usbFmt")?.value || "mjpeg";
     const encoder = document.getElementById("usbEnc")?.value || "auto";
+    const audio = document.getElementById("usbAudioSel")?.value || "none";
     if (!name || !device) {
       if (msg) { msg.className = "msg err"; msg.textContent = "Please provide a Stream Name and select a USB/HDMI device."; }
       return;
@@ -1465,7 +1497,7 @@ document.addEventListener("click", async (ev) => {
     btn.disabled = true;
     if (msg) { msg.className = "msg"; msg.textContent = `Starting USB capture '${name}' (${device})...`; }
     try {
-      const out = await Transport.addUsb({ name, device, size, fps, input_format, encoder });
+      const out = await Transport.addUsb({ name, device, size, fps, input_format, encoder, audio });
       if (msg) {
         msg.className = out.ok ? "msg ok" : "msg err";
         msg.textContent = out.ok ? `USB capture '${name}' is LIVE.` : (out.error || "Failed to start USB capture.");

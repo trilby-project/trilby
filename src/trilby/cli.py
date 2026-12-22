@@ -462,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Video encoder (default: auto -> vaapi/nvenc/cpu).",
     )
     hub_addusb_p.add_argument("--bitrate", default="6000k", help="Target bitrate (default: 6000k).")
+    hub_addusb_p.add_argument("--audio", default="none", help="PipeWire/Pulse audio source ('none', 'default', or source name).")
     hub_addusb_p.add_argument("--start", action="store_true", dest="usb_start_now", help="Start capturing immediately.")
 
     hub_usb_p = hub_sub.add_parser("usb", help="List, start, stop, or remove USB/HDMI capture feeds.")
@@ -710,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
                 input_format=args.usb_format,
                 encoder=args.encoder,
                 bitrate=args.bitrate,
+                audio=args.audio,
                 start_now=args.usb_start_now,
             )
         if args.hub_action == "usb":

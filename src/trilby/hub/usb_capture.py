@@ -28,6 +28,49 @@ from trilby.hub.storage import (
 _DEV_VIDEO_RE = re.compile(r"^/dev/video\d+$")
 _SIZE_RE = re.compile(r"^\d{3,4}x\d{3,4}$")
 _BITRATE_RE = re.compile(r"^\d{3,6}[kKmM]?$")
+_AUDIO_SRC_RE = re.compile(r"^[A-Za-z0-9._:@/-]+$")
+
+
+def _validate_audio_source(audio: str) -> str:
+    cleaned = (audio or "none").strip()
+    if not cleaned or cleaned.lower() == "none":
+        return "none"
+    if not _AUDIO_SRC_RE.match(cleaned):
+        raise ValueError(f"Invalid audio source '{audio}'.")
+    return cleaned
+
+
+def list_audio_sources_data() -> list[dict[str, str]]:
+    """List PipeWire/PulseAudio microphone & HDMI audio inputs for USB capture."""
+    out: list[dict[str, str]] = [
+        {"id": "none", "name": "None (video only)"},
+        {"id": "default", "name": "Default Mic (PipeWire)"},
+    ]
+    pactl = shutil.which("pactl")
+    if not pactl:
+        return out
+    try:
+        res = subprocess.run(
+            [pactl, "list", "short", "sources"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            for line in res.stdout.splitlines():
+                parts = line.split("\t")
+                if len(parts) < 2:
+                    continue
+                src_name = parts[1].strip()
+                if not src_name or src_name.endswith(".monitor"):
+                    continue
+                if _AUDIO_SRC_RE.match(src_name):
+                    short = src_name.replace("alsa_input.", "").replace("effect_output.", "")
+                    out.append({"id": src_name, "name": short[:56]})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return out
 
 
 def _validate_v4l2_device(device: str) -> str:
@@ -148,10 +191,12 @@ def _build_usb_ffmpeg_cmd(
     input_format: str = "mjpeg",
     encoder: str = "auto",
     bitrate: str = "6000k",
+    audio: str = "none",
 ) -> tuple[list[str], str]:
-    """Build FFmpeg command pushing a V4L2 USB/HDMI device into local MediaMTX RTSP."""
+    """Build FFmpeg command pushing a V4L2 USB/HDMI device (with optional PipeWire/Pulse audio) into MediaMTX."""
     chosen_enc = _resolve_usb_encoder(encoder, ffmpeg_bin=ffmpeg_bin)
     gop = max(15, int(fps) * 2)
+    clean_audio = _validate_audio_source(audio)
 
     pre_input: list[str] = [ffmpeg_bin, "-hide_banner", "-loglevel", "warning"]
     if chosen_enc == "vaapi":
@@ -165,6 +210,9 @@ def _build_usb_ffmpeg_cmd(
     elif fmt == "yuyv":
         in_args.extend(["-input_format", "yuyv422"])
     in_args.extend(["-framerate", str(fps), "-video_size", size, "-i", device])
+
+    if clean_audio != "none":
+        in_args.extend(["-f", "pulse", "-thread_queue_size", "512", "-i", clean_audio])
 
     if chosen_enc == "vaapi":
         enc_args = [
@@ -212,8 +260,18 @@ def _build_usb_ffmpeg_cmd(
             str(gop),
         ]
 
+    if clean_audio != "none":
+        encs = get_ffmpeg_encoders(ffmpeg_bin)
+        audio_out = (
+            ["-c:a", "libopus", "-b:a", "128k", "-ar", "48000"]
+            if "libopus" in encs
+            else ["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+        )
+    else:
+        audio_out = ["-an"]
+
     out_args = [
-        "-an",
+        *audio_out,
         "-f",
         "rtsp",
         "-rtsp_transport",
@@ -249,6 +307,7 @@ def get_usb_sources_data(usb_file: Path | None = None) -> list[dict[str, Any]]:
                 "encoder": str(cfg.get("encoder", "auto")),
                 "encoder_active": str(cfg.get("encoder_active", "")) if running else "",
                 "bitrate": str(cfg.get("bitrate", "6000k")),
+                "audio": str(cfg.get("audio", "none")),
                 "running": running,
                 "pid": int(pid) if (running and isinstance(pid, int)) else None,
             }
@@ -265,6 +324,7 @@ def hub_add_usb(
     input_format: str = "mjpeg",
     encoder: str = "auto",
     bitrate: str = "6000k",
+    audio: str = "none",
     start_now: bool = False,
     usb_file: Path | None = None,
 ) -> int:
@@ -277,6 +337,7 @@ def hub_add_usb(
         clean_dev = _validate_v4l2_device(device)
         clean_size = _validate_size(size)
         clean_br = _validate_bitrate(bitrate)
+        clean_audio = _validate_audio_source(audio)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -301,6 +362,7 @@ def hub_add_usb(
         "input_format": (input_format or "mjpeg").strip().lower(),
         "encoder": (encoder or "auto").strip().lower(),
         "bitrate": clean_br,
+        "audio": clean_audio,
         "pid": None,
         "encoder_active": "",
     }
@@ -352,6 +414,7 @@ def hub_usb_start(name: str, usb_file: Path | None = None) -> int:
         input_format=str(cfg.get("input_format", "mjpeg")),
         encoder=str(cfg.get("encoder", "auto")),
         bitrate=str(cfg.get("bitrate", "6000k")),
+        audio=str(cfg.get("audio", "none")),
     )
     log_file = USB_LOG_DIR / f"{clean_name}.log"
     with open_private_log(log_file) as lf:

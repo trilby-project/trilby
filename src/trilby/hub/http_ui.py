@@ -58,6 +58,7 @@ from trilby.hub.usb_capture import (
     hub_usb_remove,
     hub_usb_start,
     hub_usb_stop,
+    list_audio_sources_data,
     list_v4l2_devices_data,
 )
 from trilby.hub.ui_assets import render_studio_html, render_studio_js
@@ -308,7 +309,11 @@ def create_hub_http_server(
             if route == "/api/usb":
                 self._send_json(
                     HTTPStatus.OK,
-                    {"detected": list_v4l2_devices_data(), "sources": get_usb_sources_data()},
+                    {
+                        "detected": list_v4l2_devices_data(),
+                        "audio_sources": list_audio_sources_data(),
+                        "sources": get_usb_sources_data(),
+                    },
                 )
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
@@ -543,6 +548,7 @@ def create_hub_http_server(
                     input_format=str(data.get("input_format", "mjpeg")),
                     encoder=str(data.get("encoder", "auto")),
                     bitrate=str(data.get("bitrate", "6000k")),
+                    audio=str(data.get("audio", "none")),
                     start_now=bool(data.get("start", True)),
                 )
                 self._send_json(
