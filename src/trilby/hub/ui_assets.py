@@ -65,9 +65,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   button.danger {{ border-color: #7f1d1d; color: #fca5a5; }}
   button.danger:hover {{ background: #7f1d1d; color: #fff; }}
   button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
-  button.mark-btn {{ background: rgba(234, 179, 8, 0.14); border-color: #eab308; color: #fde047; }}
-  button.mark-btn:hover {{ background: rgba(234, 179, 8, 0.26); }}
-  button.mark-row-btn {{ border-color: #eab308; color: #fde047; }}
+  button.mark-btn, button.mark-row-btn {{ border-color: #eab308; color: #fde047; }}
   button.webrtc-btn {{ border-color: #00b4d8; color: #38e8ff; }}
   button.hls-btn {{ border-color: #f97316; color: #fdba74; }}
   .timer {{ font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 0.78rem; opacity: 0.92; margin-left: 2px; }}
