@@ -135,7 +135,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
             <option value="15m">15 min</option>
             <option value="30m">30 min</option>
             <option value="1h">1 hour</option>
-            <option value="24h">Continuous (until stop)</option>
+            <option value="24h">Continuous (24h)</option>
           </select>
         </span>
       </h2>
