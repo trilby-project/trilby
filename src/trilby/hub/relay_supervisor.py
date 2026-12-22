@@ -84,7 +84,7 @@ def run_supervisor(name: str, relays_file: Path | None = None) -> int:
         _update_relay_state(name, relays_file, status="streaming", restarts=restarts, last_error=None)
 
         with open_private_log(log_file) as lf:
-            lf.write(f"\n[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} starting ffmpeg (attempt #{restarts + 1})\n")
+            lf.write(f"\n[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} starting ffmpeg (attempt #{restarts + 1})\n".encode("utf-8"))
             lf.flush()
             child_proc = subprocess.Popen(cmd, stdout=lf, stderr=lf)
             while not stop_requested and child_proc.poll() is None:
@@ -99,7 +99,7 @@ def run_supervisor(name: str, relays_file: Path | None = None) -> int:
                     with contextlib.suppress(OSError):
                         child_proc.kill()
                     child_proc.wait()
-                lf.write(f"[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} stopped cleanly.\n")
+                lf.write(f"[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} stopped cleanly.\n".encode("utf-8"))
                 break
 
             rc = child_proc.returncode
@@ -110,7 +110,7 @@ def run_supervisor(name: str, relays_file: Path | None = None) -> int:
             backoff_idx = min(backoff_idx + 1, len(_BACKOFF_STEPS) - 1)
             restarts += 1
             msg = f"ffmpeg exited (code {rc}); reconnecting in {delay}s"
-            lf.write(f"[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+            lf.write(f"[trilby-relay] {time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n".encode("utf-8"))
 
         _update_relay_state(name, relays_file, status="reconnecting", restarts=restarts, last_error=msg)
 

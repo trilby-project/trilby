@@ -355,7 +355,7 @@ def hub_usb_start(name: str, usb_file: Path | None = None) -> int:
     )
     log_file = USB_LOG_DIR / f"{clean_name}.log"
     with open_private_log(log_file) as lf:
-        lf.write(f"\n[trilby-usb] {time.strftime('%Y-%m-%d %H:%M:%S')} starting ({chosen_enc}): {' '.join(cmd)}\n")
+        lf.write(f"\n[trilby-usb] {time.strftime('%Y-%m-%d %H:%M:%S')} starting ({chosen_enc}): {' '.join(cmd)}\n".encode("utf-8"))
         lf.flush()
         proc = subprocess.Popen(cmd, stdout=lf, stderr=lf, start_new_session=True)
 
