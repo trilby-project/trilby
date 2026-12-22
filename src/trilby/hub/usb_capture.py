@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from trilby.encoders import get_ffmpeg_encoders, select_h264_video_args
-from trilby.hub.runtime import _pid_alive, reap_children
+from trilby.hub.runtime import _pid_alive, _proc_start_time, reap_children, terminate_pid_gracefully
 from trilby.hub.storage import (
     USB_FILE,
     USB_LOG_DIR,
@@ -23,53 +21,69 @@ from trilby.hub.storage import (
     _validate_stream_name,
     atomic_write_private_text,
     open_private_log,
+    update_json_dict,
 )
 
 _DEV_VIDEO_RE = re.compile(r"^/dev/video\d+$")
-_SIZE_RE = re.compile(r"^\d{3,4}x\d{3,4}$")
-_BITRATE_RE = re.compile(r"^\d{3,6}[kKmM]?$")
+_SIZE_RE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
+_BITRATE_RE = re.compile(r"^(\d{1,9})([kKmM]?)$")
 _AUDIO_SRC_RE = re.compile(r"^[A-Za-z0-9._:@/-]+$")
+_ALLOWED_INPUT_FORMATS = frozenset({"mjpeg", "yuyv422", "yuyv", "nv12", "h264"})
+_ALLOWED_ENCODERS = frozenset({"auto", "vaapi", "nvenc", "cpu"})
+
+_DISCOVERY_TTL_SEC = 15.0
+_DISCOVERY_LOCK = threading.Lock()
+_V4L2_CACHE: tuple[float, list[dict[str, str]]] | None = None
+_AUDIO_CACHE: tuple[float, list[dict[str, str]]] | None = None
 
 
 def _validate_audio_source(audio: str) -> str:
     cleaned = (audio or "none").strip()
     if not cleaned or cleaned.lower() == "none":
         return "none"
-    if not _AUDIO_SRC_RE.match(cleaned):
+    if cleaned.startswith("-") or not _AUDIO_SRC_RE.match(cleaned):
         raise ValueError(f"Invalid audio source '{audio}'.")
     return cleaned
 
 
-def list_audio_sources_data() -> list[dict[str, str]]:
-    """List PipeWire/PulseAudio microphone & HDMI audio inputs for USB capture."""
+def list_audio_sources_data(*, force_refresh: bool = False) -> list[dict[str, str]]:
+    """List PipeWire/PulseAudio microphone & HDMI audio inputs for USB capture (cached 15s)."""
+    global _AUDIO_CACHE
+    now = time.monotonic()
+    with _DISCOVERY_LOCK:
+        if not force_refresh and _AUDIO_CACHE is not None and (now - _AUDIO_CACHE[0]) < _DISCOVERY_TTL_SEC:
+            return [dict(item) for item in _AUDIO_CACHE[1]]
+
     out: list[dict[str, str]] = [
         {"id": "default", "name": "Default Mic (PipeWire)"},
         {"id": "none", "name": "None (video only)"},
     ]
     pactl = shutil.which("pactl")
-    if not pactl:
-        return out
-    try:
-        res = subprocess.run(
-            [pactl, "list", "short", "sources"],
-            capture_output=True,
-            text=True,
-            timeout=2.0,
-            check=False,
-        )
-        if res.returncode == 0 and res.stdout:
-            for line in res.stdout.splitlines():
-                parts = line.split("\t")
-                if len(parts) < 2:
-                    continue
-                src_name = parts[1].strip()
-                if not src_name or src_name.endswith(".monitor"):
-                    continue
-                if _AUDIO_SRC_RE.match(src_name):
-                    short = src_name.replace("alsa_input.", "").replace("effect_output.", "")
-                    out.append({"id": src_name, "name": short[:56]})
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    if pactl:
+        try:
+            res = subprocess.run(
+                [pactl, "list", "short", "sources"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout:
+                for line in res.stdout.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) < 2:
+                        continue
+                    src_name = parts[1].strip()
+                    if not src_name or src_name.endswith(".monitor"):
+                        continue
+                    if _AUDIO_SRC_RE.match(src_name):
+                        short = src_name.replace("alsa_input.", "").replace("effect_output.", "")
+                        out.append({"id": src_name, "name": short[:56]})
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    with _DISCOVERY_LOCK:
+        _AUDIO_CACHE = (time.monotonic(), [dict(item) for item in out])
     return out
 
 
@@ -82,15 +96,43 @@ def _validate_v4l2_device(device: str) -> str:
 
 def _validate_size(size: str) -> str:
     cleaned = (size or "").strip().lower()
-    if not _SIZE_RE.match(cleaned):
+    m = _SIZE_RE.match(cleaned)
+    if not m:
         raise ValueError(f"Invalid resolution '{size}'. Expected WxH (e.g. '1920x1080' or '1280x720').")
-    return cleaned
+    w, h = int(m.group(1)), int(m.group(2))
+    if w < 160 or w > 7680 or h < 120 or h > 4320:
+        raise ValueError(f"Resolution '{size}' out of supported range (160x120 to 7680x4320).")
+    return f"{w}x{h}"
 
 
 def _validate_bitrate(bitrate: str) -> str:
     cleaned = (bitrate or "").strip()
-    if not _BITRATE_RE.match(cleaned):
+    m = _BITRATE_RE.match(cleaned)
+    if not m:
         raise ValueError(f"Invalid bitrate '{bitrate}'. Expected e.g. '6000k' or '4M'.")
+    val = int(m.group(1))
+    unit = m.group(2).lower()
+    bps = val * (1_000_000 if unit == "m" else 1_000 if unit == "k" else 1)
+    if bps < 100_000 or bps > 200_000_000:
+        raise ValueError(f"Bitrate '{bitrate}' out of supported range (100k to 200M).")
+    return cleaned
+
+
+def _validate_input_format(input_format: str) -> str:
+    cleaned = (input_format or "mjpeg").strip().lower()
+    if cleaned not in _ALLOWED_INPUT_FORMATS:
+        raise ValueError(
+            f"Invalid input format '{input_format}'. Allowed: {', '.join(sorted(_ALLOWED_INPUT_FORMATS))}."
+        )
+    return cleaned
+
+
+def _validate_encoder(encoder: str) -> str:
+    cleaned = (encoder or "auto").strip().lower()
+    if cleaned not in _ALLOWED_ENCODERS:
+        raise ValueError(
+            f"Invalid encoder '{encoder}'. Allowed: {', '.join(sorted(_ALLOWED_ENCODERS))}."
+        )
     return cleaned
 
 
@@ -124,10 +166,16 @@ def _is_video_capture_node(dev_path: str) -> bool:
     return True
 
 
-def list_v4l2_devices_data() -> list[dict[str, str]]:
-    """Discover local Linux V4L2 USB webcams and HDMI capture devices."""
+def list_v4l2_devices_data(*, force_refresh: bool = False) -> list[dict[str, str]]:
+    """Discover local Linux V4L2 USB webcams and HDMI capture devices (cached 15s)."""
+    global _V4L2_CACHE
     if not sys.platform.startswith("linux"):
         return []
+
+    now = time.monotonic()
+    with _DISCOVERY_LOCK:
+        if not force_refresh and _V4L2_CACHE is not None and (now - _V4L2_CACHE[0]) < _DISCOVERY_TTL_SEC:
+            return [dict(item) for item in _V4L2_CACHE[1]]
 
     sys_v4l = Path("/sys/class/video4linux")
     if not sys_v4l.is_dir():
@@ -154,6 +202,9 @@ def list_v4l2_devices_data() -> list[dict[str, str]]:
             except OSError:
                 pass
         devices.append({"device": dev_path, "name": label})
+
+    with _DISCOVERY_LOCK:
+        _V4L2_CACHE = (time.monotonic(), [dict(item) for item in devices])
     return devices
 
 
@@ -296,7 +347,8 @@ def get_usb_sources_data(usb_file: Path | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for name, cfg in sorted(sources.items()):
         pid = cfg.get("pid")
-        running = _pid_alive(pid, expected_comm="ffmpeg")
+        proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+        running = _pid_alive(pid, expected_comm="ffmpeg", expected_starttime=proc_start)
         out.append(
             {
                 "name": name,
@@ -338,6 +390,8 @@ def hub_add_usb(
         clean_size = _validate_size(size)
         clean_br = _validate_bitrate(bitrate)
         clean_audio = _validate_audio_source(audio)
+        clean_fmt = _validate_input_format(input_format)
+        clean_enc = _validate_encoder(encoder)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -349,28 +403,37 @@ def hub_add_usb(
     sources = _load_usb_sources(usb_file=usb_file)
     prev = sources.get(clean_name, {})
     prev_pid = prev.get("pid")
-    if _pid_alive(prev_pid, expected_comm="ffmpeg"):
-        with contextlib.suppress(OSError):
-            os.kill(int(prev_pid), signal.SIGTERM)
-        for _ in range(15):
-            time.sleep(0.1)
-            reap_children()
-            if not _pid_alive(prev_pid, expected_comm="ffmpeg"):
-                break
+    prev_start = prev.get("proc_starttime") if isinstance(prev.get("proc_starttime"), int) else None
+    if _pid_alive(prev_pid, expected_comm="ffmpeg", expected_starttime=prev_start):
+        stopped = terminate_pid_gracefully(
+            int(prev_pid),
+            expected_comm="ffmpeg",
+            expected_starttime=prev_start,
+            pgid=True,
+            timeout=2.0,
+        )
+        if not stopped:
+            print(f"ERROR: Failed to stop existing USB capture '{clean_name}' (PID {prev_pid}).", file=sys.stderr)
+            return 1
 
-    sources[clean_name] = {
-        "device": clean_dev,
-        "size": clean_size,
-        "fps": int(fps),
-        "input_format": (input_format or "mjpeg").strip().lower(),
-        "encoder": (encoder or "auto").strip().lower(),
-        "bitrate": clean_br,
-        "audio": clean_audio,
-        "pid": None,
-        "encoder_active": "",
-    }
-    _save_usb_sources(sources, usb_file=usb_file)
-    print(f"USB/HDMI capture '{clean_name}' saved ({clean_dev} @ {clean_size} {fps}fps, encoder={encoder}).")
+    target_path = usb_file or USB_FILE
+
+    def _mutate_add(data: dict[str, Any]) -> None:
+        data[clean_name] = {
+            "device": clean_dev,
+            "size": clean_size,
+            "fps": int(fps),
+            "input_format": clean_fmt,
+            "encoder": clean_enc,
+            "bitrate": clean_br,
+            "audio": clean_audio,
+            "pid": None,
+            "proc_starttime": None,
+            "encoder_active": "",
+        }
+
+    update_json_dict(target_path, _mutate_add)
+    print(f"USB/HDMI capture '{clean_name}' saved ({clean_dev} @ {clean_size} {fps}fps, encoder={clean_enc}).")
     if start_now:
         return hub_usb_start(clean_name, usb_file=usb_file)
     print(f"  Start it with: trilby hub usb start {clean_name}")
@@ -394,11 +457,25 @@ def hub_usb_start(name: str, usb_file: Path | None = None) -> int:
         print(f"ERROR: USB source '{clean_name}' not found. Add it with `trilby hub add-usb`.", file=sys.stderr)
         return 1
 
-    if _pid_alive(cfg.get("pid"), expected_comm="ffmpeg"):
+    proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+    if _pid_alive(cfg.get("pid"), expected_comm="ffmpeg", expected_starttime=proc_start):
         print(f"USB capture '{clean_name}' is already running (PID {cfg['pid']}).")
         return 0
 
-    device = str(cfg["device"])
+    try:
+        device = _validate_v4l2_device(str(cfg.get("device", "")))
+        clean_size = _validate_size(str(cfg.get("size", "1920x1080")))
+        clean_fps = int(cfg.get("fps", 30))
+        if clean_fps < 5 or clean_fps > 120:
+            raise ValueError("fps must be between 5 and 120.")
+        clean_fmt = _validate_input_format(str(cfg.get("input_format", "mjpeg")))
+        clean_enc = _validate_encoder(str(cfg.get("encoder", "auto")))
+        clean_br = _validate_bitrate(str(cfg.get("bitrate", "6000k")))
+        clean_audio = _validate_audio_source(str(cfg.get("audio", "none")))
+    except (ValueError, TypeError) as exc:
+        print(f"ERROR: Invalid stored USB config for '{clean_name}': {exc}", file=sys.stderr)
+        return 1
+
     if not Path(device).exists():
         print(f"ERROR: Device '{device}' is not connected.", file=sys.stderr)
         return 1
@@ -412,12 +489,12 @@ def hub_usb_start(name: str, usb_file: Path | None = None) -> int:
         ffmpeg_bin,
         device,
         clean_name,
-        size=str(cfg.get("size", "1920x1080")),
-        fps=int(cfg.get("fps", 30)),
-        input_format=str(cfg.get("input_format", "mjpeg")),
-        encoder=str(cfg.get("encoder", "auto")),
-        bitrate=str(cfg.get("bitrate", "6000k")),
-        audio=str(cfg.get("audio", "none")),
+        size=clean_size,
+        fps=clean_fps,
+        input_format=clean_fmt,
+        encoder=clean_enc,
+        bitrate=clean_br,
+        audio=clean_audio,
     )
     log_file = USB_LOG_DIR / f"{clean_name}.log"
     with open_private_log(log_file) as lf:
@@ -427,18 +504,26 @@ def hub_usb_start(name: str, usb_file: Path | None = None) -> int:
 
     time.sleep(0.55)
     if proc.poll() is not None:
-        reap_children()
+        reap_children(proc.pid)
         print(
             f"ERROR: USB capture '{clean_name}' exited immediately (code {proc.returncode}). "
-            f"Check that Trilby Hub is ONLINE and the device supports {cfg['size']}@{cfg['fps']} ({cfg['input_format']}). "
+            f"Check that Trilby Hub is ONLINE and the device supports {clean_size}@{clean_fps} ({clean_fmt}). "
             f"Log: {log_file}",
             file=sys.stderr,
         )
         return 1
 
-    cfg["pid"] = proc.pid
-    cfg["encoder_active"] = chosen_enc
-    _save_usb_sources(sources, usb_file=usb_file)
+    new_start = _proc_start_time(proc.pid)
+    target_path = usb_file or USB_FILE
+
+    def _mutate_start(data: dict[str, Any]) -> None:
+        entry = data.get(clean_name)
+        if isinstance(entry, dict):
+            entry["pid"] = proc.pid
+            entry["proc_starttime"] = new_start
+            entry["encoder_active"] = chosen_enc
+
+    update_json_dict(target_path, _mutate_start)
     print(f"USB capture '{clean_name}' LIVE ({chosen_enc}, PID {proc.pid}) -> rtsp://127.0.0.1:8554/{clean_name}")
     return 0
 
@@ -458,21 +543,32 @@ def hub_usb_stop(name: str, usb_file: Path | None = None) -> int:
         return 1
 
     pid = cfg.get("pid")
-    if _pid_alive(pid, expected_comm="ffmpeg"):
-        try:
-            os.kill(int(pid), signal.SIGTERM)
-            print(f"Stopped USB capture '{clean_name}' (PID {pid}).")
-        except OSError as exc:
-            print(f"ERROR stopping USB capture '{clean_name}': {exc}", file=sys.stderr)
+    proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+    if _pid_alive(pid, expected_comm="ffmpeg", expected_starttime=proc_start):
+        stopped = terminate_pid_gracefully(
+            int(pid),
+            expected_comm="ffmpeg",
+            expected_starttime=proc_start,
+            pgid=True,
+            timeout=2.0,
+        )
+        if not stopped:
+            print(f"ERROR: USB capture '{clean_name}' (PID {pid}) did not terminate.", file=sys.stderr)
             return 1
-        time.sleep(0.1)
-        reap_children()
+        print(f"Stopped USB capture '{clean_name}' (PID {pid}).")
     else:
         print(f"USB capture '{clean_name}' was already stopped.")
 
-    cfg["pid"] = None
-    cfg["encoder_active"] = ""
-    _save_usb_sources(sources, usb_file=usb_file)
+    target_path = usb_file or USB_FILE
+
+    def _mutate_stop(data: dict[str, Any]) -> None:
+        entry = data.get(clean_name)
+        if isinstance(entry, dict):
+            entry["pid"] = None
+            entry["proc_starttime"] = None
+            entry["encoder_active"] = ""
+
+    update_json_dict(target_path, _mutate_stop)
     return 0
 
 
@@ -489,10 +585,15 @@ def hub_usb_remove(name: str, usb_file: Path | None = None) -> int:
         print(f"ERROR: USB source '{clean_name}' not found.", file=sys.stderr)
         return 1
 
-    hub_usb_stop(clean_name, usb_file=usb_file)
-    sources = _load_usb_sources(usb_file=usb_file)
-    sources.pop(clean_name, None)
-    _save_usb_sources(sources, usb_file=usb_file)
+    rc = hub_usb_stop(clean_name, usb_file=usb_file)
+    if rc != 0:
+        return rc
+    target_path = usb_file or USB_FILE
+
+    def _mutate_remove(data: dict[str, Any]) -> None:
+        data.pop(clean_name, None)
+
+    update_json_dict(target_path, _mutate_remove)
     print(f"Removed USB capture '{clean_name}'.")
     return 0
 

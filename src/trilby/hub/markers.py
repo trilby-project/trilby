@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -205,12 +206,14 @@ def get_markers_data(
     markers_file: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Return saved cue markers (newest first), optionally filtered by stream name."""
+    if limit <= 0:
+        return []
     items = _load_markers_list(markers_file=markers_file)
     if stream:
         items = [m for m in items if m.get("stream") == stream]
     items.sort(key=lambda m: float(m.get("created_at", 0.0)), reverse=True)
     out: list[dict[str, Any]] = []
-    for m in items[: max(1, limit)]:
+    for m in items[:limit]:
         mid = str(m.get("id", ""))
         mstream = str(m.get("stream", ""))
         mlabel = str(m.get("label", ""))
@@ -218,11 +221,13 @@ def get_markers_data(
         clip_start = m.get("clip_start")
         duration = int(m.get("duration", 30))
         file_str = str(m["file"]) if m.get("file") else None
+        rec_dir = str(m["recordings_dir"]) if m.get("recordings_dir") else None
         out_path = str(m["output_path"]) if m.get("output_path") else _build_marker_output_path(
             file_str,
             mstream,
             mid,
             mlabel,
+            recordings_dir=rec_dir,
             created_iso=str(m.get("created_iso", "")),
             created_at=float(m.get("created_at", 0.0)) or None,
         )
@@ -237,6 +242,7 @@ def get_markers_data(
                 "label": mlabel,
                 "created_at": float(m.get("created_at", 0.0)),
                 "created_iso": str(m.get("created_iso", "")),
+                "recordings_dir": rec_dir,
                 "file": file_str,
                 "prev_file": str(m["prev_file"]) if m.get("prev_file") else None,
                 "offset_sec": int(offset_sec) if isinstance(offset_sec, (int, float)) else None,
@@ -304,12 +310,14 @@ def hub_add_marker(
         created_at=now,
     )
 
+    resolved_rec_dir = str(Path(recordings_dir or _get_recordings_dir_str()).expanduser())
     entry: dict[str, Any] = {
         "id": mid,
         "stream": clean_stream,
         "label": clean_label or "Highlight",
         "created_at": now,
         "created_iso": created_iso,
+        "recordings_dir": resolved_rec_dir,
         "file": file_str,
         "prev_file": str(prev_mp4) if crosses_boundary else None,
         "offset_sec": offset_sec,
@@ -363,6 +371,89 @@ def hub_mark(
     return rc
 
 
+def _prepare_cross_block_source(
+    target: dict[str, Any],
+    tmp_dir: Path,
+) -> tuple[str, int] | None:
+    """Stitch the tail of `prev_file` and head of `file` when pre-roll crosses a block boundary.
+
+    Returns `(stitched_mp4_path, 0)` on success, or `None` if no cross-block stitch is needed/possible.
+    """
+    prev_raw = target.get("prev_file")
+    curr_raw = target.get("file")
+    offset_sec = target.get("offset_sec")
+    pre_roll = int(target.get("pre_roll") or 0)
+    duration = int(target.get("duration") or 30)
+
+    if not prev_raw or not curr_raw or offset_sec is None:
+        return None
+    if float(offset_sec) >= float(pre_roll):
+        return None
+
+    prev_path = Path(str(prev_raw))
+    curr_path = Path(str(curr_raw))
+    if not prev_path.is_file() or not curr_path.is_file():
+        return None
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None
+
+    prev_dur = _probe_media_duration(prev_path)
+    if prev_dur is None or prev_dur <= 0.2:
+        return None
+
+    need_from_prev = float(pre_roll) - float(offset_sec)
+    prev_start = max(0.0, prev_dur - need_from_prev)
+    actual_prev_len = max(0.2, prev_dur - prev_start)
+    curr_len = max(0.5, float(duration) - actual_prev_len + 2.0)
+
+    part1 = tmp_dir / "part1.mp4"
+    part2 = tmp_dir / "part2.mp4"
+    stitched = tmp_dir / "stitched.mp4"
+    concat_list = tmp_dir / "concat.txt"
+
+    cmd1 = [
+        ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", f"{prev_start:.3f}",
+        "-i", str(prev_path),
+        "-t", f"{actual_prev_len:.3f}",
+        "-c", "copy", "-avoid_negative_ts", "make_zero",
+        str(part1),
+    ]
+    cmd2 = [
+        ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(curr_path),
+        "-t", f"{curr_len:.3f}",
+        "-c", "copy", "-avoid_negative_ts", "make_zero",
+        str(part2),
+    ]
+    r1 = subprocess.run(cmd1, capture_output=True, text=True, check=False)
+    r2 = subprocess.run(cmd2, capture_output=True, text=True, check=False)
+    if r1.returncode != 0 or r2.returncode != 0 or not part1.is_file() or not part2.is_file():
+        return None
+
+    def _ff_quote(p: Path) -> str:
+        return str(p).replace("'", "'\\''")
+
+    concat_list.write_text(f"file '{_ff_quote(part1)}'\nfile '{_ff_quote(part2)}'\n", encoding="utf-8")
+    r_cat = subprocess.run(
+        [
+            ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "concat", "-safe", "0",
+            "-i", str(concat_list),
+            "-c", "copy",
+            str(stitched),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if r_cat.returncode == 0 and stitched.is_file() and stitched.stat().st_size > 0:
+        return str(stitched), 0
+    return None
+
+
 def hub_render_marker(
     marker_id: str,
     layout: str = "crop",
@@ -395,12 +486,14 @@ def hub_render_marker(
 
     clip_start = int(target.get("clip_start") or 0)
     duration = int(target.get("duration") or 30)
+    rec_dir = str(target["recordings_dir"]) if target.get("recordings_dir") else None
     out_path = str(
         _build_marker_output_path(
             str(src_file),
             str(target.get("stream", "cam1")),
             clean_id,
             str(target.get("label", "")),
+            recordings_dir=rec_dir,
             layout=layout,
             subs=subs,
             clean_audio=clean_audio,
@@ -410,15 +503,18 @@ def hub_render_marker(
     )
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 
-    rc = run_clip(
-        input_file=str(src_file),
-        start=str(clip_start),
-        duration=str(duration),
-        layout=layout,
-        output_path=out_path,
-        subs=subs,
-        clean_audio=clean_audio,
-    )
+    with tempfile.TemporaryDirectory(prefix="trilby-mark-clip-") as tmp_dir:
+        stitched = _prepare_cross_block_source(target, Path(tmp_dir))
+        effective_src, effective_start = stitched if stitched else (str(src_file), clip_start)
+        rc = run_clip(
+            input_file=effective_src,
+            start=str(effective_start),
+            duration=str(duration),
+            layout=layout,
+            output_path=out_path,
+            subs=subs,
+            clean_audio=clean_audio,
+        )
     if rc == 0:
         target["rendered_file"] = out_path
         existing = target.get("rendered_files")
@@ -439,7 +535,6 @@ def hub_transcribe_marker(
     markers_file: Path | None = None,
 ) -> tuple[int, str | None]:
     """Extract the marker's segment and generate .srt, .ass, and .json transcripts in clips/."""
-    import tempfile
     from trilby.transcribe import run_transcribe
 
     clean_id = (marker_id or "").strip()
@@ -466,7 +561,8 @@ def hub_transcribe_marker(
     clip_start = int(target.get("clip_start") or 0)
     duration = int(target.get("duration") or 30)
     stream = str(target.get("stream", "cam1"))
-    clips_dir = Path(_get_recordings_dir_str()).expanduser() / "clips"
+    rec_dir = str(target["recordings_dir"]) if target.get("recordings_dir") else _get_recordings_dir_str()
+    clips_dir = Path(rec_dir).expanduser() / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
     stem_name = _build_marker_stem(
         stream,
@@ -480,7 +576,10 @@ def hub_transcribe_marker(
     json_path = stem_path.with_suffix(".json")
 
     with tempfile.TemporaryDirectory(prefix="trilby-mark-tr-") as tmp_dir:
-        wav_path = Path(tmp_dir) / "segment.wav"
+        tmp_path = Path(tmp_dir)
+        stitched = _prepare_cross_block_source(target, tmp_path)
+        effective_src, effective_start = stitched if stitched else (str(src_file), clip_start)
+        wav_path = tmp_path / "segment.wav"
         res = subprocess.run(
             [
                 ffmpeg_bin,
@@ -489,11 +588,11 @@ def hub_transcribe_marker(
                 "error",
                 "-y",
                 "-ss",
-                str(clip_start),
+                str(effective_start),
                 "-t",
                 str(duration),
                 "-i",
-                str(src_file),
+                effective_src,
                 "-vn",
                 "-acodec",
                 "pcm_s16le",

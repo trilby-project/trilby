@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 from datetime import datetime
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -22,13 +19,17 @@ from trilby.hub.runtime import (
     _detect_lan_ip,
     _detect_tailscale_ip,
     _pid_alive,
+    _proc_start_time,
     reap_children,
+    terminate_pid_gracefully,
 )
 from trilby.hub.storage import (
     ALLOWED_RELAY_SCHEMES,
     ALLOWED_SOURCE_SCHEMES,
     DEFAULT_API_BASE,
+    RELAYS_FILE,
     RELAYS_LOG_DIR,
+    STATE_FILE,
     open_private_log,
     _get_recordings_dir_str,
     _get_segment_duration_str,
@@ -43,6 +44,7 @@ from trilby.hub.storage import (
     _save_state,
     _validate_media_url,
     _validate_stream_name,
+    update_json_dict,
 )
 
 
@@ -93,23 +95,33 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
     paths_out: list[dict[str, Any]] = []
     live_map: dict[str, dict[str, Any]] = {}
     for item in (paths_resp.get("items") or []) if isinstance(paths_resp, dict) else []:
+        if not isinstance(item, dict):
+            continue
         name = str(item.get("name", ""))
         source = item.get("source") or {}
-        readers = item.get("readers") or []
+        readers = item.get("readers") if isinstance(item.get("readers"), list) else []
         ready = bool(item.get("ready", False))
         ready_at = _parse_iso_epoch(item.get("readyTime")) if ready else None
         is_rec = rec_map.get(name, False)
         rec_since = rec_started_map.get(name) if is_rec else None
         if is_rec and rec_since is None:
             rec_since = ready_at
+        try:
+            rx_bytes = int(item.get("bytesReceived") or 0)
+        except (TypeError, ValueError):
+            rx_bytes = 0
+        try:
+            tx_bytes = int(item.get("bytesSent") or 0)
+        except (TypeError, ValueError):
+            tx_bytes = 0
         entry = {
             "name": name,
             "ready": ready,
             "ready_at": ready_at,
             "source_type": str(source.get("type", "none")) if isinstance(source, dict) else "none",
             "tracks": list(item.get("tracks") or []),
-            "bytes_received": int(item.get("bytesReceived", 0)),
-            "bytes_sent": int(item.get("bytesSent", 0)),
+            "bytes_received": rx_bytes,
+            "bytes_sent": tx_bytes,
             "readers_count": len(readers),
             "recording": is_rec,
             "rec_started_at": float(rec_since) if isinstance(rec_since, (int, float)) else None,
@@ -312,11 +324,12 @@ def hub_add_camera(
     print(f"  Record:    {'ON (fMP4)' if record else 'OFF'} | On-Demand: {'yes' if effective_on_demand else 'no'}")
     if code in (200, 201):
         print("  MediaMTX:  hot-loaded live (no restart needed).")
-    elif code == 0:
+        return 0
+    if code == 0:
         print("  MediaMTX:  offline (will be loaded automatically on next `trilby hub up`).")
-    else:
-        print(f"  WARN: MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
-    return 0
+        return 0
+    print(f"  ERROR: MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
+    return 1
 
 
 def hub_remove_camera(
@@ -338,7 +351,7 @@ def hub_remove_camera(
         _save_cameras(cameras, cameras_file=cameras_file)
 
     safe_name = urllib.parse.quote(clean_name, safe="")
-    code, _ = _api_request("DELETE", f"/v3/config/paths/delete/{safe_name}", api_base=api_base)
+    code, resp = _api_request("DELETE", f"/v3/config/paths/delete/{safe_name}", api_base=api_base)
 
     if not existed and code not in (200, 204):
         print(f"Camera '{clean_name}' was not configured.", file=sys.stderr)
@@ -347,7 +360,11 @@ def hub_remove_camera(
     print(f"IP Camera '{clean_name}' removed.")
     if code in (200, 204):
         print("  MediaMTX: unloaded live.")
-    return 0
+        return 0
+    if code in (0, 404):
+        return 0
+    print(f"  ERROR: MediaMTX API returned HTTP {code}: {resp}", file=sys.stderr)
+    return 1
 
 
 def hub_cameras(as_json: bool = False) -> int:
@@ -371,17 +388,17 @@ def hub_cameras(as_json: bool = False) -> int:
     return 0
 
 
-def _relay_pid_alive(pid: Any) -> bool:
+def _relay_pid_alive(pid: Any, expected_starttime: int | None = None) -> bool:
     """Return True if a relay supervisor or legacy ffmpeg process is alive."""
-    return _pid_alive(pid, expected_comm="relay_supervisor") or _pid_alive(pid, expected_comm="ffmpeg")
-
-
-def _terminate_relay_pid(pid: int) -> None:
-    """Send SIGTERM to the relay's process group (supervisor + child ffmpeg), falling back to PID."""
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except OSError:
-        os.kill(pid, signal.SIGTERM)
+    return _pid_alive(
+        pid,
+        expected_comm="relay_supervisor",
+        expected_starttime=expected_starttime,
+    ) or _pid_alive(
+        pid,
+        expected_comm="ffmpeg",
+        expected_starttime=expected_starttime,
+    )
 
 
 def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
@@ -390,7 +407,8 @@ def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for name, cfg in sorted(relays.items()):
         pid = cfg.get("pid")
-        running = _relay_pid_alive(pid)
+        proc_start = cfg.get("proc_starttime")
+        running = _relay_pid_alive(pid, expected_starttime=proc_start if isinstance(proc_start, int) else None)
         started_at = cfg.get("started_at")
         raw_status = str(cfg.get("status", "streaming" if running else "stopped"))
         status = raw_status if running else "stopped"
@@ -460,23 +478,39 @@ def hub_relay_add(
     relays = _load_relays(relays_file=relays_file)
     prev = relays.get(clean_name) or {}
     old_pid = prev.get("pid")
+    old_start = prev.get("proc_starttime") if isinstance(prev.get("proc_starttime"), int) else None
 
-    # If updating target URL or source stream of an active relay, stop the old process cleanly
-    if _pid_alive(old_pid, expected_comm="ffmpeg") and (
+    # If updating target URL or source stream of an active relay, stop the old supervisor + child ffmpeg cleanly
+    if _relay_pid_alive(old_pid, expected_starttime=old_start) and (
         prev.get("url") != clean_url or prev.get("stream") != clean_stream
     ):
-        with contextlib.suppress(OSError):
-            os.kill(int(old_pid), signal.SIGTERM)
-        reap_children()
+        stopped = terminate_pid_gracefully(
+            int(old_pid),
+            expected_starttime=old_start,
+            pgid=True,
+            timeout=2.0,
+        )
+        if not stopped:
+            print(f"ERROR: Failed to stop existing relay '{clean_name}' (PID {old_pid}) before updating.", file=sys.stderr)
+            return 1
         old_pid = None
+        old_start = None
 
-    relays[clean_name] = {
-        "stream": clean_stream,
-        "url": clean_url,
-        "audio_copy": bool(audio_copy),
-        "pid": old_pid if _pid_alive(old_pid, expected_comm="ffmpeg") else None,
-    }
-    _save_relays(relays, relays_file=relays_file)
+    still_alive = _relay_pid_alive(old_pid, expected_starttime=old_start)
+    target_path = relays_file or RELAYS_FILE
+
+    def _mutate(data: dict[str, Any]) -> None:
+        data[clean_name] = {
+            "stream": clean_stream,
+            "url": clean_url,
+            "audio_copy": bool(audio_copy),
+            "pid": old_pid if still_alive else None,
+            "proc_starttime": old_start if still_alive else None,
+            "started_at": prev.get("started_at") if still_alive else None,
+            "status": prev.get("status", "streaming") if still_alive else "stopped",
+        }
+
+    update_json_dict(target_path, _mutate)
     print(f"RTMP relay '{clean_name}' saved:")
     print(f"  Source stream: {clean_stream} (rtsp://127.0.0.1:8554/{clean_stream})")
     print(f"  Destination:   {_mask_rtmp_url(clean_url)}")
@@ -498,7 +532,8 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
         print(f"ERROR: Relay '{clean_name}' not found. Add it with `trilby hub relay add`.", file=sys.stderr)
         return 1
 
-    if _relay_pid_alive(cfg.get("pid")):
+    proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+    if _relay_pid_alive(cfg.get("pid"), expected_starttime=proc_start):
         print(f"RTMP relay '{clean_name}' is already streaming (PID {cfg['pid']}).")
         return 0
 
@@ -522,7 +557,7 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
 
     time.sleep(0.35)
     if proc.poll() is not None:
-        reap_children()
+        reap_children(proc.pid)
         print(
             f"ERROR: Relay supervisor for '{clean_name}' exited immediately (code {proc.returncode}). "
             f"See log: {log_file}",
@@ -530,14 +565,19 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
         )
         return 1
 
-    # Reload in case supervisor already updated status
-    relays = _load_relays(relays_file=relays_file)
-    if clean_name in relays:
-        relays[clean_name]["pid"] = proc.pid
-        relays[clean_name]["started_at"] = time.time()
-        relays[clean_name]["status"] = relays[clean_name].get("status") or "streaming"
-        relays[clean_name]["restarts"] = int(relays[clean_name].get("restarts", 0))
-        _save_relays(relays, relays_file=relays_file)
+    new_start = _proc_start_time(proc.pid)
+    target_path = relays_file or RELAYS_FILE
+
+    def _mutate_start(data: dict[str, Any]) -> None:
+        entry = data.get(clean_name)
+        if isinstance(entry, dict):
+            entry["pid"] = proc.pid
+            entry["proc_starttime"] = new_start
+            entry["started_at"] = time.time()
+            entry["status"] = entry.get("status") or "streaming"
+            entry["restarts"] = int(entry.get("restarts", 0))
+
+    update_json_dict(target_path, _mutate_start)
     print(f"RTMP relay '{clean_name}' STREAMING with auto-reconnect (PID {proc.pid}) -> {_mask_rtmp_url(str(cfg['url']))}")
     return 0
 
@@ -557,26 +597,34 @@ def hub_relay_stop(name: str, relays_file: Path | None = None) -> int:
         return 1
 
     pid = cfg.get("pid")
-    if _relay_pid_alive(pid):
-        try:
-            _terminate_relay_pid(int(pid))
-            print(f"Stopped RTMP relay '{clean_name}' (PID {pid}).")
-        except OSError as exc:
-            print(f"ERROR stopping relay '{clean_name}': {exc}", file=sys.stderr)
+    proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+    if _relay_pid_alive(pid, expected_starttime=proc_start):
+        stopped = terminate_pid_gracefully(
+            int(pid),
+            expected_starttime=proc_start,
+            pgid=True,
+            timeout=2.0,
+        )
+        if not stopped:
+            print(f"ERROR: Relay '{clean_name}' (PID {pid}) did not terminate.", file=sys.stderr)
             return 1
-        time.sleep(0.15)
-        reap_children()
+        print(f"Stopped RTMP relay '{clean_name}' (PID {pid}).")
     else:
         print(f"RTMP relay '{clean_name}' was already stopped.")
 
-    relays = _load_relays(relays_file=relays_file)
-    if clean_name in relays:
-        relays[clean_name]["pid"] = None
-        relays[clean_name]["started_at"] = None
-        relays[clean_name]["status"] = "stopped"
-        relays[clean_name]["restarts"] = 0
-        relays[clean_name]["last_error"] = None
-        _save_relays(relays, relays_file=relays_file)
+    target_path = relays_file or RELAYS_FILE
+
+    def _mutate_stop(data: dict[str, Any]) -> None:
+        entry = data.get(clean_name)
+        if isinstance(entry, dict):
+            entry["pid"] = None
+            entry["proc_starttime"] = None
+            entry["started_at"] = None
+            entry["status"] = "stopped"
+            entry["restarts"] = 0
+            entry["last_error"] = None
+
+    update_json_dict(target_path, _mutate_stop)
     return 0
 
 
@@ -595,14 +643,24 @@ def hub_relay_remove(name: str, relays_file: Path | None = None) -> int:
         return 1
 
     pid = cfg.get("pid")
-    if _pid_alive(pid, expected_comm="ffmpeg"):
-        with contextlib.suppress(OSError):
-            os.kill(int(pid), signal.SIGTERM)
-        time.sleep(0.05)
-        reap_children()
+    proc_start = cfg.get("proc_starttime") if isinstance(cfg.get("proc_starttime"), int) else None
+    if _relay_pid_alive(pid, expected_starttime=proc_start):
+        stopped = terminate_pid_gracefully(
+            int(pid),
+            expected_starttime=proc_start,
+            pgid=True,
+            timeout=2.0,
+        )
+        if not stopped:
+            print(f"ERROR: Relay '{clean_name}' (PID {pid}) did not terminate; aborting removal.", file=sys.stderr)
+            return 1
 
-    del relays[clean_name]
-    _save_relays(relays, relays_file=relays_file)
+    target_path = relays_file or RELAYS_FILE
+
+    def _mutate_remove(data: dict[str, Any]) -> None:
+        data.pop(clean_name, None)
+
+    update_json_dict(target_path, _mutate_remove)
     print(f"RTMP relay '{clean_name}' removed.")
     return 0
 

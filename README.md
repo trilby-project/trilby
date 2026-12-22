@@ -12,7 +12,7 @@ Official Manifesto: [docs/MANIFESTO.md](docs/MANIFESTO.md) · **Technical Manual
 
 ## Quick Install (Fedora / Linux)
 
-**Base requirement:** Python 3.10+ (zero external dependencies for `trilby check`, `trilby mcp`, and `trilby hub`). `trilby transcribe` requires `uv` and `ffmpeg`; `trilby audio` / `trilby clip` require `ffmpeg`.
+**Base requirement:** Python 3.10+ (zero external Python dependencies in core). `trilby hub` runs **MediaMTX** via rootless `podman` or a native binary; `trilby transcribe` requires `uv` and `ffmpeg`; `trilby audio`, `trilby clip`, RTMP relays, and USB capture require `ffmpeg`.
 
 ### Option 1 — Native RPM on Fedora & Rocky/Alma/RHEL 10 via COPR (recommended on RPM systems)
 ```bash
@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Available Commands (`v0.9.2`)
+## Available Commands (`v0.9.6`)
 
 ### 1. `trilby check`
 Read-only system diagnostics for audiovisual production, recording, and streaming on Fedora/RPM:
@@ -180,11 +180,21 @@ trilby hub urls cam1
 # Check active streams and recording status
 trilby hub status
 
-# Toggle native fMP4 recording on a live stream & adjust block size (5m, 10m, 15m, 30m, 1h)
+# Toggle native fMP4 recording on a live stream & adjust block size (5m, 10m, 15m, 30m, 1h, 24h)
 trilby hub record cam1 on
 trilby hub segment 30m
 
-# Multistream to YouTube, Twitch, Cloudflare Stream, or Kick via ffmpeg -c:v copy
+# Drop live cue markers (with cross-block pre-roll stitching) and render/transcribe clips
+trilby hub mark cam1 "Key moment" --pre-roll 15 --duration 30
+trilby hub markers
+trilby hub clip <marker_id> --layout crop --subs --clean-audio
+trilby hub transcribe <marker_id>
+
+# Direct USB webcam / HDMI-to-USB capture ingest (V4L2 + VA-API/NVENC/CPU + PipeWire audio)
+trilby hub add-usb cam_usb /dev/video0 --size 1920x1080 --fps 30 --audio default --start
+trilby hub usb list
+
+# Multistream to YouTube, Twitch, Cloudflare Stream, or Kick (auto-reconnecting supervisor)
 trilby hub relay add youtube cam1 "rtmp://a.rtmp.youtube.com/live2/YOUR_KEY"
 trilby hub relay start youtube
 trilby hub relay list

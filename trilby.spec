@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.9.5
+Version:        0.9.6
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -69,6 +69,13 @@ fi
 %{_datadir}/cockpit/trilby-hub/
 
 %changelog
+* Tue Dec 22 2026 Trilby Project <trilbynews@gmail.com> - 0.9.6-1
+- Stitch previous fMP4 block automatically when Cue Marker pre-roll crosses a block boundary
+- Fix RTMP relay supervisor lifecycle (clean process-group stop on URL update and remove)
+- Protect process termination against PID reuse (/proc/<pid>/stat starttime) and add SIGTERM-to-SIGKILL escalation
+- Require mandatory SHA-256 verification on downloaded DeepFilterNet binaries (reject unpinned architectures)
+- Harden Hub HTTP UI (thread-safe output capture, strict JSON booleans, RFC 9110 Range 206/416, socket timeouts)
+- Add transactional JSON updates with corrupt-file quarantine, 15s TTL V4L2/PipeWire discovery cache, and MCP schema validation
 * Mon Dec 21 2026 Trilby Project <trilbynews@gmail.com> - 0.9.5-1
 - Add direct V4L2 USB webcam & HDMI-to-USB capture ingest (`trilby hub add-usb` / `usb` + Cameras UI) with automatic VA-API/NVENC/CPU encoding
 - Unify primary action buttons (`Apply`, `Add`, `Render Clip`) on the glowing green console style

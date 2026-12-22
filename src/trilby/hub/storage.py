@@ -33,7 +33,7 @@ DEFAULT_API_BASE = "http://127.0.0.1:9997"
 ALLOWED_SOURCE_SCHEMES = ("rtsp://", "rtsps://", "rtmp://", "rtmps://", "srt://", "http://", "https://")
 ALLOWED_RELAY_SCHEMES = ("rtmp://", "rtmps://")
 
-_STREAM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_/-]{0,63}$")
+_STREAM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _DURATION_RE = re.compile(r"^(\d+)([smhd])$")
 _SENSITIVE_QUERY_KEYS = {
     "token",
@@ -52,6 +52,7 @@ _SENSITIVE_QUERY_KEYS = {
 }
 
 _STORAGE_LOCK = threading.RLock()
+_LOCK_STATE = threading.local()
 
 
 def ensure_private_dir(path: Path) -> None:
@@ -65,15 +66,41 @@ def ensure_private_dir(path: Path) -> None:
 def _file_lock(directory: Path):
     ensure_private_dir(directory)
     lock_path = directory / ".hub.lock"
+    key = str(lock_path.resolve())
     with _STORAGE_LOCK:
+        depths: dict[str, int] = getattr(_LOCK_STATE, "depths", None) or {}
+        _LOCK_STATE.depths = depths
+        if depths.get(key, 0) > 0:
+            depths[key] += 1
+            try:
+                yield
+            finally:
+                depths[key] -= 1
+            return
+
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            depths[key] = 1
+            try:
+                yield
+            finally:
+                depths.pop(key, None)
         finally:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+
+
+def _fsync_dir(directory: Path) -> None:
+    try:
+        dfd = os.open(str(directory), os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
 
 
 def atomic_write_private_text(path: Path, content: str) -> None:
@@ -90,14 +117,22 @@ def atomic_write_private_text(path: Path, content: str) -> None:
             os.replace(tmp_path, path)
             with contextlib.suppress(OSError):
                 path.chmod(0o600)
+            _fsync_dir(path.parent)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
 
 
-def open_private_log(path: Path):
-    """Open an append-only log file with strict 0600 owner-only permissions."""
+def open_private_log(path: Path, max_bytes: int = 5 * 1024 * 1024):
+    """Open an append-only log file with strict 0600 permissions and size-based rotation."""
     ensure_private_dir(path.parent)
+    if max_bytes > 0 and path.is_file():
+        with contextlib.suppress(OSError):
+            if path.stat().st_size >= max_bytes:
+                rotated = path.with_name(f"{path.name}.1")
+                os.replace(path, rotated)
+                with contextlib.suppress(OSError):
+                    rotated.chmod(0o600)
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with contextlib.suppress(OSError):
         os.fchmod(fd, 0o600)
@@ -146,6 +181,10 @@ def _validate_media_url(url: str, allowed_schemes: tuple[str, ...]) -> str:
     parsed = urllib.parse.urlsplit(cleaned)
     if not parsed.hostname:
         raise ValueError(f"URL '{url}' is missing a valid hostname.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"URL '{url}' has an invalid port: {exc}") from exc
     return cleaned
 
 
@@ -167,6 +206,7 @@ def _mask_url_credentials(url: str) -> str:
     """Mask userinfo password and sensitive query tokens in media URLs for safe display."""
     try:
         parsed = urllib.parse.urlsplit(url)
+        parsed_port = parsed.port
     except ValueError:
         return "***"
     netloc = parsed.netloc
@@ -175,7 +215,7 @@ def _mask_url_credentials(url: str) -> str:
         host = parsed.hostname or ""
         if ":" in host and not host.startswith("["):
             host = f"[{host}]"
-        port = f":{parsed.port}" if parsed.port else ""
+        port = f":{parsed_port}" if parsed_port else ""
         netloc = f"{user}:***@{host}{port}" if user else f"***@{host}{port}"
     masked_query = _mask_query_string(parsed.query)
     return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, masked_query, ""))
@@ -263,6 +303,17 @@ def _render_mediamtx_yml(
     return "\n".join(lines) + "\n"
 
 
+def _quarantine_corrupt_file(path: Path) -> None:
+    """Move a corrupt JSON file aside (never silently overwrite it with empty {})."""
+    import time as _time
+
+    stamp = int(_time.time())
+    backup = path.with_name(f"{path.name}.corrupt-{stamp}")
+    with contextlib.suppress(OSError):
+        os.replace(path, backup)
+        _fsync_dir(path.parent)
+
+
 def _load_json_dict(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
@@ -270,10 +321,39 @@ def _load_json_dict(path: Path) -> dict[str, Any]:
         raw = path.read_text(encoding="utf-8")
         if not raw.strip():
             return {}
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            _quarantine_corrupt_file(path)
+            raise
         if not isinstance(data, dict):
+            _quarantine_corrupt_file(path)
             raise ValueError(f"Expected JSON object in '{path}'.")
         return data
+
+
+def update_json_dict(path: Path, mutator) -> dict[str, Any]:
+    """Transactionally load, mutate, and atomically save a JSON dict under one exclusive lock."""
+    with _file_lock(path.parent):
+        if path.is_file():
+            raw = path.read_text(encoding="utf-8")
+            if raw.strip():
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    _quarantine_corrupt_file(path)
+                    raise
+                if not isinstance(data, dict):
+                    _quarantine_corrupt_file(path)
+                    raise ValueError(f"Expected JSON object in '{path}'.")
+            else:
+                data = {}
+        else:
+            data = {}
+        result = mutator(data)
+        final_data = result if isinstance(result, dict) else data
+        atomic_write_private_text(path, json.dumps(final_data, indent=2, ensure_ascii=False) + "\n")
+        return final_data
 
 
 def _load_cameras(cameras_file: Path | None = None) -> dict[str, dict[str, Any]]:

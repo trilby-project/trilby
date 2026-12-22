@@ -12,7 +12,7 @@ Manifiesto oficial: [docs/MANIFESTO.es.md](docs/MANIFESTO.es.md) · **Manual Té
 
 ## Instalación rápida (Fedora / Linux)
 
-**Requisitos base:** Python 3.10+ (sin dependencias externas para `trilby check`, `trilby mcp` y `trilby hub`). Para `trilby transcribe` se requiere `uv` y `ffmpeg`; para `trilby audio` / `trilby clip` se requiere `ffmpeg`.
+**Requisitos base:** Python 3.10+ (sin dependencias externas de Python en el núcleo). `trilby hub` ejecuta **MediaMTX** mediante `podman` *rootless* o binario nativo; `trilby transcribe` requiere `uv` y `ffmpeg`; `trilby audio`, `trilby clip`, relays RTMP y captura USB requieren `ffmpeg`.
 
 ### Opción 1 — Paquete RPM nativo en Fedora y Rocky/Alma/RHEL 10 vía COPR (recomendada en sistemas RPM)
 ```bash
@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.9.2`)
+## Comandos disponibles (`v0.9.6`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -180,11 +180,21 @@ trilby hub urls cam1
 # Ver streams activos y estado de grabación
 trilby hub status
 
-# Activar/desactivar grabación nativa fMP4 y elegir tamaño de bloque (5m, 10m, 15m, 30m, 1h)
+# Activar/desactivar grabación nativa fMP4 y elegir tamaño de bloque (5m, 10m, 15m, 30m, 1h, 24h)
 trilby hub record cam1 on
 trilby hub segment 30m
 
-# Multistream a YouTube, Twitch, Cloudflare Stream o Kick (ffmpeg -c:v copy)
+# Guardar marcadores en vivo (con unión automática entre bloques fMP4) y renderizar/transcribir clips
+trilby hub mark cam1 "Momento clave" --pre-roll 15 --duration 30
+trilby hub markers
+trilby hub clip <marker_id> --layout crop --subs --clean-audio
+trilby hub transcribe <marker_id>
+
+# Ingesta directa de webcam USB / capturadora HDMI-a-USB (V4L2 + VA-API/NVENC/CPU + audio PipeWire)
+trilby hub add-usb cam_usb /dev/video0 --size 1920x1080 --fps 30 --audio default --start
+trilby hub usb list
+
+# Multistream a YouTube, Twitch, Cloudflare Stream o Kick (supervisor con reconexión automática)
 trilby hub relay add youtube cam1 "rtmp://a.rtmp.youtube.com/live2/TU_CLAVE"
 trilby hub relay start youtube
 trilby hub relay list

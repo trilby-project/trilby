@@ -70,24 +70,42 @@ def _api_request(
         return 0, {"error": str(exc)}
 
 
-def reap_children() -> None:
-    """Reap any terminated child processes of the current Python process to prevent zombies."""
-    while True:
-        try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
-            if pid == 0:
-                break
-        except ChildProcessError:
-            break
-        except OSError:
-            break
+def reap_children(pid: int | None = None) -> None:
+    """Reap a specific terminated child PID without stealing exit codes from unrelated Popen children."""
+    if not isinstance(pid, int) or pid <= 0:
+        return
+    with contextlib.suppress(ChildProcessError, OSError):
+        os.waitpid(pid, os.WNOHANG)
 
 
-def _pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
-    """Return True only if `pid` exists, is NOT a zombie ('Z'/'X'), and matches `expected_comm`."""
+def _proc_start_time(pid: int) -> int | None:
+    """Return kernel process starttime (jiffies) from /proc/<pid>/stat to guard against PID reuse."""
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if not proc_stat.is_file():
+        return None
+    try:
+        raw = proc_stat.read_text(encoding="utf-8", errors="replace")
+        rparen = raw.rfind(")")
+        if rparen == -1:
+            return None
+        after = raw[rparen + 1 :].strip().split()
+        # Field 22 in /proc/<pid>/stat is index 19 after the closing ')' (state is field 3 -> index 0)
+        if len(after) > 19:
+            return int(after[19])
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _pid_alive(
+    pid: int | None,
+    expected_comm: str | None = None,
+    expected_starttime: int | None = None,
+) -> bool:
+    """Return True only if `pid` exists, is NOT a zombie ('Z'/'X'), and matches identity/starttime."""
     if not isinstance(pid, int) or pid <= 0:
         return False
-    reap_children()
+    reap_children(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -106,12 +124,15 @@ def _pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
                 after = raw[rparen + 1 :].strip().split()
                 if after and after[0] in {"Z", "X", "x"}:
                     return False
+                if expected_starttime is not None and len(after) > 19:
+                    if int(after[19]) != int(expected_starttime):
+                        return False
             if expected_comm:
                 cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace")
                 comm = raw[raw.find("(") + 1 : rparen] if rparen != -1 else ""
                 if expected_comm not in cmdline and expected_comm not in comm:
                     return False
-        except OSError:
+        except (OSError, ValueError):
             return False
         return True
 
@@ -136,6 +157,48 @@ def _pid_alive(pid: int | None, expected_comm: str | None = None) -> bool:
         except (OSError, subprocess.TimeoutExpired):
             pass
     return True
+
+
+def terminate_pid_gracefully(
+    pid: int | None,
+    *,
+    expected_comm: str | None = None,
+    expected_starttime: int | None = None,
+    pgid: bool = False,
+    timeout: float = 2.0,
+) -> bool:
+    """Send SIGTERM (escalating to SIGKILL after `timeout`) and confirm process exit."""
+    if not isinstance(pid, int) or pid <= 0:
+        return True
+    if not _pid_alive(pid, expected_comm=expected_comm, expected_starttime=expected_starttime):
+        return True
+
+    def _send(sig: int) -> None:
+        if pgid:
+            try:
+                os.killpg(pid, sig)
+                return
+            except OSError:
+                pass
+        with contextlib.suppress(OSError):
+            os.kill(pid, sig)
+
+    _send(signal.SIGTERM)
+    deadline = time.monotonic() + max(0.2, timeout)
+    while time.monotonic() < deadline:
+        reap_children(pid)
+        if not _pid_alive(pid, expected_comm=expected_comm, expected_starttime=expected_starttime):
+            return True
+        time.sleep(0.08)
+
+    _send(signal.SIGKILL)
+    kill_deadline = time.monotonic() + 1.0
+    while time.monotonic() < kill_deadline:
+        reap_children(pid)
+        if not _pid_alive(pid, expected_comm=expected_comm, expected_starttime=expected_starttime):
+            return True
+        time.sleep(0.08)
+    return not _pid_alive(pid, expected_comm=expected_comm, expected_starttime=expected_starttime)
 
 
 def _detect_lan_ip() -> str:
@@ -319,7 +382,10 @@ def hub_up(
                     stderr=lf,
                     start_new_session=True,
                 )
-            atomic_write_private_text(PID_FILE, str(proc.pid))
+            atomic_write_private_text(
+                PID_FILE,
+                json.dumps({"pid": proc.pid, "proc_starttime": _proc_start_time(proc.pid)}) + "\n",
+            )
 
         for _ in range(15):
             c, _ = _api_request("GET", "/v3/config/global/get", timeout=1.0)
@@ -342,6 +408,7 @@ def hub_stop() -> int:
     """Stop MediaMTX cleanly (Podman container and/or native PID) and terminate active RTMP relays."""
     with _CONTROL_LOCK:
         stopped = False
+        had_error = False
 
         if shutil.which("podman"):
             res = subprocess.run(
@@ -353,34 +420,72 @@ def hub_stop() -> int:
             if res.returncode == 0:
                 print(f"Stopped Podman container '{CONTAINER_NAME}'.")
                 stopped = True
+            else:
+                err_low = (res.stderr or "").lower()
+                if "no such container" not in err_low and "no container with name" not in err_low:
+                    print(
+                        f"ERROR: podman rm -f '{CONTAINER_NAME}' failed (code {res.returncode}): "
+                        f"{(res.stderr or '').strip()}",
+                        file=sys.stderr,
+                    )
+                    had_error = True
 
         if PID_FILE.is_file():
+            keep_pid_file = False
             try:
-                pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-                if _pid_alive(pid, expected_comm="mediamtx"):
-                    os.kill(pid, signal.SIGTERM)
-                    print(f"Sent SIGTERM to native MediaMTX (PID {pid}).")
-                    stopped = True
-            except (ValueError, ProcessLookupError, PermissionError, OSError):
-                pass
-            PID_FILE.unlink(missing_ok=True)
+                raw_pid = PID_FILE.read_text(encoding="utf-8").strip()
+                pid: int | None = None
+                proc_start: int | None = None
+                if raw_pid.startswith("{"):
+                    parsed = json.loads(raw_pid)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("pid"), int):
+                        pid = parsed["pid"]
+                        if isinstance(parsed.get("proc_starttime"), int):
+                            proc_start = parsed["proc_starttime"]
+                elif raw_pid:
+                    pid = int(raw_pid)
 
-        if not stopped:
+                if pid is not None and _pid_alive(pid, expected_comm="mediamtx", expected_starttime=proc_start):
+                    ok = terminate_pid_gracefully(
+                        pid,
+                        expected_comm="mediamtx",
+                        expected_starttime=proc_start,
+                        pgid=True,
+                        timeout=3.0,
+                    )
+                    if ok:
+                        print(f"Stopped native MediaMTX (PID {pid}).")
+                        stopped = True
+                    else:
+                        print(f"ERROR: Native MediaMTX (PID {pid}) did not terminate.", file=sys.stderr)
+                        had_error = True
+                        keep_pid_file = True
+            except (ValueError, json.JSONDecodeError, OSError) as exc:
+                print(f"WARN: Could not read native MediaMTX PID file: {exc}", file=sys.stderr)
+            if not keep_pid_file:
+                PID_FILE.unlink(missing_ok=True)
+
+        if not stopped and not had_error:
             print("Trilby Hub was not running.")
 
         relays = _load_relays()
         changed = False
         for rname, rcfg in relays.items():
             rpid = rcfg.get("pid")
-            if _pid_alive(rpid, expected_comm="relay_supervisor") or _pid_alive(rpid, expected_comm="ffmpeg"):
-                with contextlib.suppress(OSError):
-                    try:
-                        os.killpg(int(rpid), signal.SIGTERM)
-                    except OSError:
-                        os.kill(int(rpid), signal.SIGTERM)
-                    print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
+            rstart = rcfg.get("proc_starttime")
+            alive_sup = _pid_alive(rpid, expected_comm="relay_supervisor", expected_starttime=rstart)
+            alive_ff = _pid_alive(rpid, expected_comm="ffmpeg", expected_starttime=rstart)
+            if alive_sup or alive_ff:
+                terminate_pid_gracefully(
+                    rpid,
+                    expected_comm="relay_supervisor" if alive_sup else "ffmpeg",
+                    expected_starttime=rstart,
+                    pgid=True,
+                )
+                print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
             if rpid is not None or rcfg.get("started_at") is not None or rcfg.get("status") not in (None, "stopped"):
                 rcfg["pid"] = None
+                rcfg["proc_starttime"] = None
                 rcfg["started_at"] = None
                 rcfg["status"] = "stopped"
                 rcfg["restarts"] = 0
@@ -394,12 +499,13 @@ def hub_stop() -> int:
         usb_changed = False
         for uname, ucfg in usb_sources.items():
             upid = ucfg.get("pid")
-            if _pid_alive(upid, expected_comm="ffmpeg"):
-                with contextlib.suppress(OSError):
-                    os.kill(int(upid), signal.SIGTERM)
-                    print(f"Stopped USB capture '{uname}' (PID {upid}).")
+            ustart = ucfg.get("proc_starttime")
+            if _pid_alive(upid, expected_comm="ffmpeg", expected_starttime=ustart):
+                terminate_pid_gracefully(upid, expected_comm="ffmpeg", expected_starttime=ustart)
+                print(f"Stopped USB capture '{uname}' (PID {upid}).")
             if upid is not None or ucfg.get("encoder_active"):
                 ucfg["pid"] = None
+                ucfg["proc_starttime"] = None
                 ucfg["encoder_active"] = ""
                 usb_changed = True
         if usb_changed:
@@ -410,7 +516,7 @@ def hub_stop() -> int:
             state["rec_started_at"] = {}
             _save_state(state)
         reap_children()
-        return 0
+        return 1 if had_error else 0
 
 
 def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> int:
@@ -447,6 +553,27 @@ def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> 
     return 1
 
 
+def _allowed_storage_roots() -> tuple[Path, ...]:
+    """Return allowed base roots for recordings_dir and the UI folder picker."""
+    import tempfile
+
+    roots: list[Path] = [Path.home().resolve()]
+    for raw in ("/run/media", "/media", "/mnt", "/srv", tempfile.gettempdir()):
+        try:
+            roots.append(Path(raw).resolve())
+        except OSError:
+            roots.append(Path(raw))
+    return tuple(roots)
+
+
+def _is_allowed_storage_path(target: Path) -> bool:
+    try:
+        resolved = target.resolve()
+    except OSError:
+        return False
+    return any(resolved == root or resolved.is_relative_to(root) for root in _allowed_storage_roots())
+
+
 def hub_set_recordings_dir(recordings_dir: str, api_base: str = DEFAULT_API_BASE) -> int:
     """Persist a custom fMP4 recordings directory (creating it if needed)."""
     raw = (recordings_dir or "").strip()
@@ -454,6 +581,13 @@ def hub_set_recordings_dir(recordings_dir: str, api_base: str = DEFAULT_API_BASE
         print("ERROR: Recordings folder path is empty or contains invalid characters.", file=sys.stderr)
         return 1
     target = Path(raw).expanduser().resolve()
+    if not _is_allowed_storage_path(target):
+        print(
+            f"ERROR: Recordings folder '{target}' is outside allowed user/storage roots "
+            "(home, /run/media, /media, /mnt, /srv).",
+            file=sys.stderr,
+        )
+        return 1
     try:
         target.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -481,9 +615,11 @@ def list_directories_data(path_str: str | None = None) -> dict[str, Any]:
         target = target.resolve()
     except OSError:
         target = home
+    if not _is_allowed_storage_path(target):
+        target = home
     while not target.is_dir() and target != target.parent:
         target = target.parent
-    if not target.is_dir():
+    if not target.is_dir() or not _is_allowed_storage_path(target):
         target = home
 
     dirs: list[dict[str, str]] = []
@@ -508,9 +644,14 @@ def list_directories_data(path_str: str | None = None) -> dict[str, Any]:
         if extra_path.is_dir():
             quick.append({"name": extra_name, "path": str(extra_path)})
 
+    parent_dir = (
+        str(target.parent)
+        if target.parent != target and _is_allowed_storage_path(target.parent)
+        else None
+    )
     return {
         "path": str(target),
-        "parent": str(target.parent) if target.parent != target else None,
+        "parent": parent_dir,
         "dirs": dirs[:200],
         "quick": quick,
     }

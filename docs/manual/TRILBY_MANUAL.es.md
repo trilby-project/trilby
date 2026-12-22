@@ -1,6 +1,6 @@
 > [English](TRILBY_MANUAL.md) | **Español**
 
-# Manual Técnico de Referencia de Trilby (`v0.9.2`)
+# Manual Técnico de Referencia de Trilby (`v0.9.6`)
 
 **Ingeniería audiovisual abierta, ingesta broadcast y automatización con IA/MCP para Fedora y el ecosistema RPM.**
 
@@ -32,12 +32,12 @@ Trilby se organiza en tres capas desacopladas construidas sobre componentes open
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│  CAPA 1 · Trilby Hub (Ingesta, Enrutamiento, Grabación y Multistream)      │
-│  OBS / Móviles (SRT/RTMP/WHIP) + Cámaras IP (RTSP pull)                    │
+│  CAPA 1 · Trilby Hub (Ingesta, Enrutamiento, Grabación, Marcas y Relays)   │
+│  OBS / Móviles (SRT/RTMP/WHIP) + Cámaras IP (RTSP) + USB/HDMI (V4L2)       │
 │        └──► MediaMTX (Podman rootless o binario nativo)                    │
-│               ├──► Bloques fMP4 a prueba de cortes (~/Vídeos/TrilbyHub/)   │
+│               ├──► Bloques fMP4 a prueba de cortes + Marcadores en vivo    │
 │               ├──► Previews baja latencia (WebRTC ~0.2 s / LL-HLS ~2 s)    │
-│               ├──► Multistream RTMP (ffmpeg -c:v copy + AAC)               │
+│               ├──► Relays RTMP con reconexión automática (-c:v copy + AAC) │
 │               └──► Control: API local :9997 ◄── Panel :8765 / Cockpit      │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  CAPA 2 · Trilby Studio (Estación de Trabajo Fedora / RPM)                 │

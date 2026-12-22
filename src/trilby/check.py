@@ -273,7 +273,8 @@ def check_gpu_and_codecs() -> list[CheckResult]:
                 ):
                     if re.search(pattern, combined):
                         enc_profiles.append(label)
-                        verified_vaapi_encoders.add(ff_enc)
+                        if code == 0:
+                            verified_vaapi_encoders.add(ff_enc)
 
                 if code == 0 and enc_profiles:
                     vaapi_encoder_nodes.append(node)

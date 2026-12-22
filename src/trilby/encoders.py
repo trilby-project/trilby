@@ -81,7 +81,11 @@ def download_verified_binary(
     expected_sha256: str | None = None,
     executable: bool = True,
 ) -> None:
-    """Atomically download a binary to `dest` and verify its SHA-256 digest."""
+    """Atomically download a binary to `dest` and verify its mandatory SHA-256 digest."""
+    if not expected_sha256 or not expected_sha256.strip():
+        raise ValueError(
+            f"Refusing to download '{dest.name}' without a verified expected SHA-256 digest."
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
     tmp_path = Path(tmp_name)
@@ -98,7 +102,7 @@ def download_verified_binary(
             os.fsync(out_f.fileno())
 
         actual = hasher.hexdigest().lower()
-        if expected_sha256 and actual != expected_sha256.lower():
+        if actual != expected_sha256.strip().lower():
             raise ValueError(
                 f"SHA-256 mismatch for {dest.name}: expected {expected_sha256}, got {actual}"
             )

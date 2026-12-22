@@ -15,7 +15,14 @@ import sys
 import time
 from pathlib import Path
 
-from trilby.hub.storage import RELAYS_LOG_DIR, _load_relays, _save_relays, open_private_log
+from trilby.hub.storage import (
+    RELAYS_FILE,
+    RELAYS_LOG_DIR,
+    _load_relays,
+    _validate_stream_name,
+    open_private_log,
+    update_json_dict,
+)
 from trilby.hub.streams import _build_relay_ffmpeg_cmd
 
 _BACKOFF_STEPS = (2, 4, 8, 15, 30)
@@ -31,20 +38,31 @@ def _update_relay_state(
     last_error: str | None = None,
     clear_pid: bool = False,
 ) -> None:
-    relays = _load_relays(relays_file=relays_file)
-    cfg = relays.get(name)
-    if not isinstance(cfg, dict):
-        return
-    cfg["status"] = status
-    cfg["restarts"] = restarts
-    cfg["last_error"] = last_error
-    if clear_pid:
-        cfg["pid"] = None
-        cfg["started_at"] = None
-    _save_relays(relays, relays_file=relays_file)
+    target = relays_file or RELAYS_FILE
+
+    def _mutate(relays: dict) -> dict:
+        cfg = relays.get(name)
+        if not isinstance(cfg, dict):
+            return relays
+        cfg["status"] = status
+        cfg["restarts"] = restarts
+        cfg["last_error"] = last_error
+        if clear_pid:
+            cfg["pid"] = None
+            cfg["proc_starttime"] = None
+            cfg["started_at"] = None
+        return relays
+
+    with contextlib.suppress(OSError, ValueError):
+        update_json_dict(target, _mutate)
 
 
 def run_supervisor(name: str, relays_file: Path | None = None) -> int:
+    try:
+        name = _validate_stream_name(name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     stop_requested = False
     child_proc: subprocess.Popen | None = None
 

@@ -14,11 +14,13 @@ from __future__ import annotations
 import contextlib
 import hmac
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
 import secrets
+import threading
 from typing import Any
 import urllib.parse
 
@@ -61,18 +63,35 @@ from trilby.hub.usb_capture import (
     list_audio_sources_data,
     list_v4l2_devices_data,
 )
+from trilby.hub.storage import _get_recordings_dir_str
 from trilby.hub.ui_assets import render_studio_html, render_studio_js
 
 MAX_BODY_BYTES = 65536
+_CAPTURE_LOCK = threading.Lock()
+
+
+def _call_capturing_output(fn, *args: Any, **kwargs: Any) -> tuple[Any, str]:
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with _CAPTURE_LOCK:
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            res = fn(*args, **kwargs)
+    err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+    return res, err_txt
 
 
 def _run_capturing_err(fn, *args: Any, **kwargs: Any) -> tuple[int, str]:
-    out_buf = io.StringIO()
-    err_buf = io.StringIO()
-    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-        rc = fn(*args, **kwargs)
-    err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+    rc, err_txt = _call_capturing_output(fn, *args, **kwargs)
     return int(rc), err_txt
+
+
+def _parse_json_bool(data: dict[str, Any], key: str, default: bool) -> tuple[bool, str | None]:
+    if key not in data or data[key] is None:
+        return default, None
+    val = data[key]
+    if isinstance(val, bool):
+        return val, None
+    return default, f"'{key}' must be a boolean"
 
 
 def _is_loopback(host: str) -> bool:
@@ -114,15 +133,17 @@ def create_hub_http_server(
     if require_access_key is None:
         require_access_key = not _is_loopback(host)
     token = csrf_token or secrets.token_urlsafe(32)
-    server_temp = ThreadingHTTPServer((host, port), BaseHTTPRequestHandler)
-    actual_port = int(server_temp.server_address[1])
-    server_temp.server_close()
 
-    allowed_hosts = _build_allowed_hosts(host, actual_port)
+    allowed_hosts: set[str] = set()
     html_bytes = render_studio_html(mode="http", csrf_token=token).encode("utf-8")
     js_bytes = render_studio_js().encode("utf-8")
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            super().setup()
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(15.0)
+
         def log_message(self, fmt: str, *args: Any) -> None:
             return
 
@@ -215,7 +236,35 @@ def create_hub_http_server(
             if route in {"/", "/index.html"}:
                 if require_access_key:
                     given = urllib.parse.parse_qs(parts.query).get("key", [""])[0]
-                    if not given or not hmac.compare_digest(given, token):
+                    if given:
+                        if hmac.compare_digest(given, token):
+                            # Exchange one-time URL key for an HttpOnly session cookie and strip ?key= from the address bar
+                            self.send_response(HTTPStatus.FOUND)
+                            self._write_security_headers()
+                            self.send_header(
+                                "Set-Cookie",
+                                f"trilby_key={token}; HttpOnly; SameSite=Strict; Path=/",
+                            )
+                            self.send_header("Location", "/")
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                        self._send_bytes(
+                            HTTPStatus.UNAUTHORIZED,
+                            "text/plain; charset=utf-8",
+                            b"Trilby Hub: invalid access key.\n",
+                        )
+                        return
+                    cookie_val = ""
+                    raw_cookie = self.headers.get("Cookie") or ""
+                    if raw_cookie:
+                        jar: SimpleCookie[str] = SimpleCookie()
+                        with contextlib.suppress(Exception):
+                            jar.load(raw_cookie)
+                        if "trilby_key" in jar:
+                            cookie_val = jar["trilby_key"].value
+                    if not cookie_val or not hmac.compare_digest(cookie_val, token):
                         self._send_bytes(
                             HTTPStatus.UNAUTHORIZED,
                             "text/plain; charset=utf-8",
@@ -241,26 +290,59 @@ def create_hub_http_server(
                 marker = next((m for m in get_markers_data(limit=500) if m.get("id") == mid), None)
                 allowed_files = (marker.get("rendered_files") or []) if marker else []
                 clip_path = next((Path(p) for p in allowed_files if Path(p).name == fname), None)
-                if clip_path is None or not clip_path.is_file():
+                if clip_path is None or clip_path.suffix.lower() != ".mp4" or not clip_path.is_file():
                     self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Clip not found."})
                     return
+                rec_dir = marker.get("recordings_dir") if marker else None
+                if not rec_dir and marker and marker.get("file"):
+                    rec_dir = str(Path(str(marker["file"])).expanduser().parent.parent)
+                if not rec_dir:
+                    rec_dir = _get_recordings_dir_str()
+                expected_clips_dir = (Path(str(rec_dir)).expanduser() / "clips").resolve()
+                try:
+                    resolved_clip = clip_path.resolve(strict=True)
+                    in_clips = resolved_clip.is_relative_to(expected_clips_dir)
+                except OSError:
+                    in_clips = False
+                if not in_clips or not resolved_clip.is_file():
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Clip path outside clips directory."})
+                    return
+                clip_path = resolved_clip
                 size = clip_path.stat().st_size
                 range_hdr = (self.headers.get("Range") or "").strip()
                 start, end = 0, max(0, size - 1)
                 status_code = HTTPStatus.OK
                 if range_hdr.startswith("bytes="):
                     spec = range_hdr[6:].split(",", 1)[0].strip()
-                    if "-" in spec:
+                    valid_range = False
+                    if "-" in spec and size > 0:
                         s_part, e_part = spec.split("-", 1)
                         try:
-                            if s_part:
-                                start = max(0, int(s_part))
-                            if e_part:
-                                end = min(size - 1, int(e_part))
-                            if start <= end < size:
-                                status_code = HTTPStatus.PARTIAL_CONTENT
+                            if s_part == "" and e_part != "":
+                                suffix = int(e_part)
+                                if suffix > 0:
+                                    start = max(0, size - suffix)
+                                    end = size - 1
+                                    valid_range = True
+                            elif s_part != "" and e_part == "":
+                                start = int(s_part)
+                                end = size - 1
+                                valid_range = 0 <= start < size
+                            elif s_part != "" and e_part != "":
+                                start = int(s_part)
+                                raw_end = int(e_part)
+                                end = min(size - 1, raw_end)
+                                valid_range = 0 <= start <= end < size and raw_end >= start
                         except ValueError:
-                            start, end = 0, max(0, size - 1)
+                            valid_range = False
+                    if not valid_range:
+                        self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        self._write_security_headers()
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    status_code = HTTPStatus.PARTIAL_CONTENT
                 length = max(0, end - start + 1) if size > 0 else 0
                 self.send_response(status_code)
                 self._write_security_headers()
@@ -366,13 +448,18 @@ def create_hub_http_server(
                 if not data.get("name") or not data.get("source"):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "name and source are required"})
                     return
+                rec_flag, rec_err = _parse_json_bool(data, "record", False)
+                od_flag, od_err = _parse_json_bool(data, "on_demand", True)
+                if rec_err or od_err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": rec_err or od_err})
+                    return
                 rc, msg = _run_capturing_err(
                     hub_add_camera,
                     name=str(data["name"]),
                     source=str(data["source"]),
                     retention=str(data.get("retention", "0s")),
-                    record=bool(data.get("record", False)),
-                    on_demand=bool(data.get("on_demand", True)),
+                    record=rec_flag,
+                    on_demand=od_flag,
                 )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
@@ -395,12 +482,16 @@ def create_hub_http_server(
                 if not data.get("name") or not data.get("url"):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "name and url are required"})
                     return
+                ac_flag, ac_err = _parse_json_bool(data, "audio_copy", False)
+                if ac_err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": ac_err})
+                    return
                 rc, msg = _run_capturing_err(
                     hub_relay_add,
                     name=str(data["name"]),
                     stream=str(data.get("stream", "cam1")),
                     url=str(data["url"]),
-                    audio_copy=bool(data.get("audio_copy", False)),
+                    audio_copy=ac_flag,
                 )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
@@ -437,16 +528,13 @@ def create_hub_http_server(
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "pre_roll and duration must be integers"})
                     return
                 label = str(data.get("label", ""))
-                out_buf = io.StringIO()
-                err_buf = io.StringIO()
-                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-                    rc, entry = hub_add_marker(
-                        stream=stream,
-                        label=label,
-                        pre_roll=pre_roll,
-                        duration=duration,
-                    )
-                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                (rc, entry), err_txt = _call_capturing_output(
+                    hub_add_marker,
+                    stream=stream,
+                    label=label,
+                    pre_roll=pre_roll,
+                    duration=duration,
+                )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "marker": entry, "error": None if rc == 0 else err_txt},
@@ -480,18 +568,18 @@ def create_hub_http_server(
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "id is required"})
                     return
                 layout = str(data.get("layout", "crop")).strip() or "crop"
-                subs = bool(data.get("subs", False))
-                clean_audio = bool(data.get("clean_audio", False))
-                out_buf = io.StringIO()
-                err_buf = io.StringIO()
-                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-                    rc, rendered = hub_render_marker(
-                        marker_id=mid,
-                        layout=layout,
-                        subs=subs,
-                        clean_audio=clean_audio,
-                    )
-                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                subs, subs_err = _parse_json_bool(data, "subs", False)
+                clean_audio, clean_err = _parse_json_bool(data, "clean_audio", False)
+                if subs_err or clean_err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": subs_err or clean_err})
+                    return
+                (rc, rendered), err_txt = _call_capturing_output(
+                    hub_render_marker,
+                    marker_id=mid,
+                    layout=layout,
+                    subs=subs,
+                    clean_audio=clean_audio,
+                )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "output_file": rendered, "error": None if rc == 0 else err_txt},
@@ -505,11 +593,12 @@ def create_hub_http_server(
                     return
                 lang = str(data.get("lang", "es")).strip() or "es"
                 model = str(data.get("model", "small")).strip() or "small"
-                out_buf = io.StringIO()
-                err_buf = io.StringIO()
-                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-                    rc, srt_file = hub_transcribe_marker(marker_id=mid, lang=lang, model=model)
-                err_txt = err_buf.getvalue().strip() or out_buf.getvalue().strip()
+                (rc, srt_file), err_txt = _call_capturing_output(
+                    hub_transcribe_marker,
+                    marker_id=mid,
+                    lang=lang,
+                    model=model,
+                )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
                     {"ok": rc == 0, "transcript_file": srt_file, "error": None if rc == 0 else err_txt},
@@ -539,6 +628,10 @@ def create_hub_http_server(
                 except (TypeError, ValueError):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "fps must be an integer"})
                     return
+                start_flag, start_err = _parse_json_bool(data, "start", True)
+                if start_err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": start_err})
+                    return
                 rc, msg = _run_capturing_err(
                     hub_add_usb,
                     name=name,
@@ -549,7 +642,7 @@ def create_hub_http_server(
                     encoder=str(data.get("encoder", "auto")),
                     bitrate=str(data.get("bitrate", "6000k")),
                     audio=str(data.get("audio", "none")),
-                    start_now=bool(data.get("start", True)),
+                    start_now=start_flag,
                 )
                 self._send_json(
                     HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST,
@@ -576,7 +669,9 @@ def create_hub_http_server(
 
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
 
-    server = ThreadingHTTPServer((host, actual_port), Handler)
+    server = ThreadingHTTPServer((host, port), Handler)
+    actual_port = int(server.server_address[1])
+    allowed_hosts.update(_build_allowed_hosts(host, actual_port))
     return server, token
 
 

@@ -324,6 +324,29 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+_TOOLS_BY_NAME: dict[str, dict[str, Any]] = {t["name"]: t for t in TOOLS}
+
+
+def _validate_tool_schema(name: str, arguments: dict[str, Any]) -> None:
+    """Enforce `additionalProperties: False` and `enum` constraints from `TOOLS` inputSchema."""
+    tool = _TOOLS_BY_NAME.get(name)
+    if not tool:
+        return
+    schema = tool.get("inputSchema") or {}
+    props = schema.get("properties") or {}
+    if schema.get("additionalProperties") is False:
+        unknown = sorted(set(arguments.keys()) - set(props.keys()))
+        if unknown:
+            raise _InvalidParamsError(f"Unknown parameter(s) for '{name}': {', '.join(unknown)}.")
+    for key, val in arguments.items():
+        if val is None:
+            continue
+        prop_schema = props.get(key) or {}
+        enum_vals = prop_schema.get("enum")
+        if enum_vals is not None and val not in enum_vals:
+            raise _InvalidParamsError(f"Parameter '{key}' must be one of {enum_vals}, got {val!r}.")
+
+
 def _capture_call(fn, *args: Any, **kwargs: Any) -> tuple[int, str]:
     """Run a Trilby command while capturing stdout/stderr so MCP stdio stays clean."""
     buf = io.StringIO()
@@ -572,6 +595,7 @@ def _handle_request(msg: Any) -> dict[str, Any] | None:
                 "error": {"code": -32602, "message": "Invalid params: 'arguments' must be an object."},
             }
         try:
+            _validate_tool_schema(tool_name, arguments)
             result = _execute_tool(tool_name, arguments)
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
         except (_InvalidParamsError, KeyError) as exc:

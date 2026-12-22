@@ -20,6 +20,7 @@ from trilby.hub.runtime import (
     _detect_lan_ip,
     _detect_tailscale_ip,
     _pid_alive,
+    _proc_start_time,
     _select_runtime,
     build_stream_urls,
     hub_list_dirs,
@@ -30,6 +31,7 @@ from trilby.hub.runtime import (
     hub_urls,
     list_directories_data,
     reap_children,
+    terminate_pid_gracefully,
 )
 from trilby.hub.storage import (
     ALLOWED_RELAY_SCHEMES,
@@ -61,6 +63,7 @@ from trilby.hub.storage import (
     _validate_stream_name,
     atomic_write_private_text,
     ensure_private_dir,
+    update_json_dict,
 )
 from trilby.hub.streams import (
     _build_relay_ffmpeg_cmd,
@@ -117,6 +120,7 @@ __all__ = [
     "_mask_url_credentials",
     "_normalize_duration",
     "_pid_alive",
+    "_proc_start_time",
     "_render_mediamtx_yml",
     "_save_cameras",
     "_save_relays",
@@ -167,4 +171,6 @@ __all__ = [
     "list_directories_data",
     "list_v4l2_devices_data",
     "reap_children",
+    "terminate_pid_gracefully",
+    "update_json_dict",
 ]

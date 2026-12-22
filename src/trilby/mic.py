@@ -150,8 +150,12 @@ def install_mic_plugin() -> int:
         return 1
     arch = platform.machine()
     url = _LADSPA_URLS.get(arch)
-    if not url:
-        print(f"ERROR: Unsupported architecture '{arch}' for DeepFilterNet LADSPA.", file=sys.stderr)
+    expected_sha = _LADSPA_SHA256.get(arch)
+    if not url or not expected_sha:
+        print(
+            f"ERROR: Verified DeepFilterNet LADSPA binary (with SHA-256) is not available for '{arch}'.",
+            file=sys.stderr,
+        )
         return 1
 
     print(f"==> Downloading DeepFilterNet LADSPA plugin v0.5.6 ({arch}, ~50 MB)...")
@@ -159,7 +163,7 @@ def install_mic_plugin() -> int:
         download_verified_binary(
             url,
             LADSPA_SO,
-            expected_sha256=_LADSPA_SHA256.get(arch),
+            expected_sha256=expected_sha,
             executable=False,
         )
     except Exception as exc:

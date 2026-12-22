@@ -237,8 +237,15 @@ def test_http_ui_access_key_mode() -> None:
     try:
         assert _request(port, "GET", "/")[0] == 401
         assert _request(port, "GET", "/?key=wrong")[0] == 401
-        status, _, body = _request(port, "GET", f"/?key={token}")
-        assert status == 200 and b"trilby-token" in body
+        # Valid ?key= exchanges for an HttpOnly SameSite=Strict cookie and redirects to /
+        status, headers, _ = _request(port, "GET", f"/?key={token}")
+        assert status == 302
+        assert headers.get("Location") == "/"
+        cookie_hdr = headers.get("Set-Cookie", "")
+        assert f"trilby_key={token}" in cookie_hdr and "HttpOnly" in cookie_hdr and "SameSite=Strict" in cookie_hdr
+        # Following redirect with cookie serves HTML without ?key= in URL
+        status2, _, body2 = _request(port, "GET", "/", headers={"Cookie": f"trilby_key={token}"})
+        assert status2 == 200 and b"trilby-token" in body2
     finally:
         server.shutdown()
         server.server_close()
