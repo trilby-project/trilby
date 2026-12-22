@@ -44,8 +44,9 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   h1 {{ font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }}
   .header-right {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
   .tabs {{ display: flex; gap: 8px; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 10px; flex-wrap: wrap; }}
-  .tab-btn {{ background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 8px 14px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; cursor: pointer; }}
-  .tab-btn.active {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
+  .tab-btn {{ background: #1E2028; border: 1px solid #2E323E; color: #8E95A5; padding: 8px 14px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; cursor: pointer; transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }}
+  .tab-btn:hover {{ background: #252832; border-color: #4B5263; color: #CBD5E1; }}
+  .tab-btn.active {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); box-shadow: 0 0 10px rgba(226, 232, 240, 0.14); }}
   .tab-panel {{ display: none; }}
   .tab-panel.active {{ display: grid; grid-template-columns: 1fr; gap: 18px; }}
   .badge {{ display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #222634; }}
@@ -58,17 +59,21 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; }}
   th, td {{ text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }}
   th {{ color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }}
-  button {{ cursor: pointer; border: 1px solid var(--border); background: #232838; color: var(--text); padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; }}
-  button:hover {{ background: #2d3448; }}
-  button.rec-off {{ border-color: #ef4444; color: #f87171; }}
-  button.rec-on {{ background: var(--rec); border-color: var(--rec); color: #fff; }}
-  button.ok-btn {{ background: #15803d; border-color: #15803d; color: #fff; }}
-  button.danger {{ border-color: #7f1d1d; color: #fca5a5; }}
-  button.danger:hover {{ background: #7f1d1d; color: #fff; }}
-  button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
-  button.mark-btn, button.mark-row-btn {{ border-color: #eab308; color: #fde047; }}
-  button.webrtc-btn {{ border-color: #00b4d8; color: #38e8ff; }}
-  button.hls-btn {{ border-color: #f97316; color: #fdba74; }}
+  button {{ cursor: pointer; border: 1px solid #2E323E; background: #1E2028; color: #8E95A5; padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }}
+  button:hover {{ background: #252832; border-color: #4B5263; color: #CBD5E1; }}
+  button.is-active, button.primary {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); box-shadow: 0 0 10px rgba(226, 232, 240, 0.14); }}
+  button.primary:hover {{ background: rgba(226, 232, 240, 0.22); border-color: #F8FAFC; color: #FFFFFF; }}
+  button.rec-off {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
+  button.rec-off:hover {{ background: rgba(239, 68, 68, 0.18); border-color: #EF4444; color: #FCA5A5; }}
+  button.rec-on {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; text-shadow: 0 0 8px rgba(239, 68, 68, 0.55); box-shadow: 0 0 12px rgba(239, 68, 68, 0.25); }}
+  button.ok-btn {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); }}
+  button.ok-btn:hover {{ background: rgba(226, 232, 240, 0.22); border-color: #F8FAFC; color: #FFFFFF; }}
+  button.danger {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
+  button.danger:hover {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; box-shadow: 0 0 10px rgba(239, 68, 68, 0.22); }}
+  button.mark-btn, button.mark-row-btn {{ background: #1E2028; border-color: #2E323E; color: #8E95A5; }}
+  button.mark-btn .star-ico, button.mark-row-btn .star-ico {{ color: #CBD5E1; }}
+  button.mark-flash {{ background: rgba(248, 250, 252, 0.24) !important; border-color: #FFFFFF !important; color: #FFFFFF !important; text-shadow: 0 0 10px rgba(255, 255, 255, 0.75) !important; box-shadow: 0 0 14px rgba(248, 250, 252, 0.35) !important; }}
+  button.webrtc-btn, button.hls-btn {{ background: #1E2028; border-color: #2E323E; color: #8E95A5; }}
   .timer {{ font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 0.78rem; opacity: 0.92; margin-left: 2px; }}
   .url-row {{ display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }}
   .url-label {{ width: 175px; font-size: 0.82rem; color: var(--muted); flex-shrink: 0; }}
@@ -185,7 +190,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
         </div>
         <label class="chk"><input id="mkSubs" type="checkbox" /> + Subs</label>
         <label class="chk"><input id="mkClean" type="checkbox" /> Clean Audio</label>
-        <button type="button" class="mark-btn" data-action="add-marker">&#9733; Mark Now</button>
+        <button type="button" class="mark-btn" data-action="add-marker"><span class="star-ico">&#9733;</span> Mark Now</button>
       </div>
       <div id="mkMsg" class="msg"></div>
       <div id="markersArea" class="empty">No cue markers yet. Click <strong>&#9733; Mark</strong> during a recording to bookmark moments for <code>trilby clip</code>.</div>
@@ -889,7 +894,7 @@ async function pollStatus() {
               <td>${p.readers_count}</td>
               <td style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${recBtn}
-                <button type="button" class="mark-row-btn" data-action="quick-mark" data-name="${esc(p.name)}">&#9733; Mark</button>
+                <button type="button" class="mark-row-btn" data-action="quick-mark" data-name="${esc(p.name)}"><span class="star-ico">&#9733;</span> Mark</button>
                 <button type="button" class="webrtc-btn" data-action="open-url" data-url="${esc(prevUrl)}">WebRTC</button>
                 <button type="button" class="hls-btn" data-action="open-url" data-url="${esc(hlsUrl)}">HLS</button>
               </td>
@@ -1157,8 +1162,17 @@ document.addEventListener("click", async (ev) => {
       msg.className = out.ok ? "msg ok" : "msg err";
       msg.textContent = out.ok ? `Marker saved on '${stream}'.` : (out.error || "Failed to save marker.");
     }
-    if (out.ok && document.getElementById("mkLabel")) {
-      document.getElementById("mkLabel").value = "";
+    if (out.ok) {
+      const oldHtml = btn.innerHTML;
+      btn.classList.add("mark-flash");
+      btn.textContent = "\u2713 Marked";
+      setTimeout(() => {
+        btn.classList.remove("mark-flash");
+        btn.innerHTML = oldHtml;
+      }, 450);
+      if (document.getElementById("mkLabel")) {
+        document.getElementById("mkLabel").value = "";
+      }
     }
     await pollStatus();
     return;
