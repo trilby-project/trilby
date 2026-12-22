@@ -125,6 +125,8 @@ def get_hub_status_data(api_base: str = DEFAULT_API_BASE) -> dict[str, Any]:
         "cameras": get_cameras_data(api_base=api_base, live_paths=live_map, rec_map=rec_map),
         "relays": get_relays_data(),
         "markers": get_markers_data(),
+        "usb_sources": get_usb_sources_data(),
+        "usb_devices": list_v4l2_devices_data(),
         "segment_duration": _get_segment_duration_str(),
         "lan_ip": _detect_lan_ip(),
         "tailscale_ip": _detect_tailscale_ip(),
