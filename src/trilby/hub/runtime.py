@@ -392,14 +392,17 @@ def hub_stop() -> int:
 
 
 def hub_set_segment(segment_duration: str, api_base: str = DEFAULT_API_BASE) -> int:
-    """Update fMP4 recording segment duration (e.g. 5m, 10m, 15m, 30m, 1h) live and persistently."""
+    """Update fMP4 recording segment duration (e.g. 5m, 10m, 15m, 30m, 1h, continuous) live and persistently."""
+    raw = (segment_duration or "").strip().lower()
+    if raw in {"continuous", "single", "full", "until-stop"}:
+        segment_duration = "24h"
     try:
         norm = _normalize_duration(segment_duration)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if norm == "0s":
-        print("ERROR: Segment duration must be > 0 (e.g. 5m, 10m, 15m, 30m, 1h).", file=sys.stderr)
+        print("ERROR: Segment duration must be > 0 (e.g. 5m, 10m, 15m, 30m, 1h, continuous).", file=sys.stderr)
         return 1
 
     state = _load_state()
