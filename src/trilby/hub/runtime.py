@@ -372,13 +372,19 @@ def hub_stop() -> int:
         changed = False
         for rname, rcfg in relays.items():
             rpid = rcfg.get("pid")
-            if _pid_alive(rpid, expected_comm="ffmpeg"):
+            if _pid_alive(rpid, expected_comm="relay_supervisor") or _pid_alive(rpid, expected_comm="ffmpeg"):
                 with contextlib.suppress(OSError):
-                    os.kill(int(rpid), signal.SIGTERM)
+                    try:
+                        os.killpg(int(rpid), signal.SIGTERM)
+                    except OSError:
+                        os.kill(int(rpid), signal.SIGTERM)
                     print(f"Stopped RTMP relay '{rname}' (PID {rpid}).")
-            if rpid is not None or rcfg.get("started_at") is not None:
+            if rpid is not None or rcfg.get("started_at") is not None or rcfg.get("status") not in (None, "stopped"):
                 rcfg["pid"] = None
                 rcfg["started_at"] = None
+                rcfg["status"] = "stopped"
+                rcfg["restarts"] = 0
+                rcfg["last_error"] = None
                 changed = True
         if changed:
             _save_relays(relays)

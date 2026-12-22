@@ -37,6 +37,7 @@ trilby/
 │       ├── storage.py       # Private config (0700/0600), atomic writes, URL validation, YAML rendering, secret masking
 │       ├── runtime.py       # up/stop, Podman/native runtime, PID/zombie handling, LAN/Tailscale URLs
 │       ├── streams.py       # Status, recording, IP cameras, RTMP relays (multistream)
+│       ├── relay_supervisor.py # Auto-reconnecting RTMP relay supervisor (exponential backoff)
 │       ├── markers.py       # Live cue markers with pre-roll for `trilby clip`
 │       ├── http_ui.py       # Local web panel :8765 (token + Host/Origin checks, CSP)
 │       └── ui_assets.py     # Single shared HTML + studio.js for :8765 and Cockpit :9090

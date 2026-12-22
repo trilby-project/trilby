@@ -364,14 +364,29 @@ def hub_cameras(as_json: bool = False) -> int:
     return 0
 
 
+def _relay_pid_alive(pid: Any) -> bool:
+    """Return True if a relay supervisor or legacy ffmpeg process is alive."""
+    return _pid_alive(pid, expected_comm="relay_supervisor") or _pid_alive(pid, expected_comm="ffmpeg")
+
+
+def _terminate_relay_pid(pid: int) -> None:
+    """Send SIGTERM to the relay's process group (supervisor + child ffmpeg), falling back to PID."""
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        os.kill(pid, signal.SIGTERM)
+
+
 def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
     """Return configured RTMP multistream relays with live zombie-checked running state (read-only)."""
     relays = _load_relays(relays_file=relays_file)
     out: list[dict[str, Any]] = []
     for name, cfg in sorted(relays.items()):
         pid = cfg.get("pid")
-        running = _pid_alive(pid, expected_comm="ffmpeg")
+        running = _relay_pid_alive(pid)
         started_at = cfg.get("started_at")
+        raw_status = str(cfg.get("status", "streaming" if running else "stopped"))
+        status = raw_status if running else "stopped"
         out.append(
             {
                 "name": name,
@@ -379,6 +394,9 @@ def get_relays_data(relays_file: Path | None = None) -> list[dict[str, Any]]:
                 "url_masked": _mask_rtmp_url(str(cfg.get("url", ""))),
                 "audio_copy": bool(cfg.get("audio_copy", False)),
                 "running": running,
+                "status": status,
+                "restarts": int(cfg.get("restarts", 0)) if running else 0,
+                "last_error": str(cfg["last_error"]) if (running and cfg.get("last_error")) else None,
                 "pid": int(pid) if (running and isinstance(pid, int)) else None,
                 "started_at": float(started_at) if (running and isinstance(started_at, (int, float))) else None,
             }
@@ -460,7 +478,7 @@ def hub_relay_add(
 
 
 def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
-    """Start pushing a saved RTMP relay via detached `ffmpeg -c:v copy`."""
+    """Start pushing a saved RTMP relay via auto-reconnecting supervisor (`ffmpeg -c:v copy`)."""
     try:
         clean_name = _validate_stream_name(name)
     except ValueError as exc:
@@ -473,7 +491,7 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
         print(f"ERROR: Relay '{clean_name}' not found. Add it with `trilby hub relay add`.", file=sys.stderr)
         return 1
 
-    if _pid_alive(cfg.get("pid"), expected_comm="ffmpeg"):
+    if _relay_pid_alive(cfg.get("pid")):
         print(f"RTMP relay '{clean_name}' is already streaming (PID {cfg['pid']}).")
         return 0
 
@@ -483,39 +501,42 @@ def hub_relay_start(name: str, relays_file: Path | None = None) -> int:
         return 1
 
     log_file = RELAYS_LOG_DIR / f"{clean_name}.log"
-    cmd = _build_relay_ffmpeg_cmd(
-        ffmpeg_bin,
-        str(cfg["stream"]),
-        str(cfg["url"]),
-        audio_copy=bool(cfg.get("audio_copy", False)),
-    )
+    sup_cmd = [sys.executable, "-m", "trilby.hub.relay_supervisor", clean_name]
+    if relays_file is not None:
+        sup_cmd.append(str(relays_file))
+
     with open_private_log(log_file) as lf:
         proc = subprocess.Popen(
-            cmd,
+            sup_cmd,
             stdout=lf,
             stderr=lf,
             start_new_session=True,
         )
 
-    time.sleep(0.45)
+    time.sleep(0.35)
     if proc.poll() is not None:
         reap_children()
         print(
-            f"ERROR: Relay '{clean_name}' exited immediately (code {proc.returncode}). "
-            f"Check that stream '{cfg['stream']}' is LIVE and see log: {log_file}",
+            f"ERROR: Relay supervisor for '{clean_name}' exited immediately (code {proc.returncode}). "
+            f"See log: {log_file}",
             file=sys.stderr,
         )
         return 1
 
-    cfg["pid"] = proc.pid
-    cfg["started_at"] = time.time()
-    _save_relays(relays, relays_file=relays_file)
-    print(f"RTMP relay '{clean_name}' STREAMING (PID {proc.pid}) -> {_mask_rtmp_url(str(cfg['url']))}")
+    # Reload in case supervisor already updated status
+    relays = _load_relays(relays_file=relays_file)
+    if clean_name in relays:
+        relays[clean_name]["pid"] = proc.pid
+        relays[clean_name]["started_at"] = time.time()
+        relays[clean_name]["status"] = relays[clean_name].get("status") or "streaming"
+        relays[clean_name]["restarts"] = int(relays[clean_name].get("restarts", 0))
+        _save_relays(relays, relays_file=relays_file)
+    print(f"RTMP relay '{clean_name}' STREAMING with auto-reconnect (PID {proc.pid}) -> {_mask_rtmp_url(str(cfg['url']))}")
     return 0
 
 
 def hub_relay_stop(name: str, relays_file: Path | None = None) -> int:
-    """Stop a running RTMP relay cleanly and reap child process."""
+    """Stop a running RTMP relay supervisor + child ffmpeg cleanly and reap child process."""
     try:
         clean_name = _validate_stream_name(name)
     except ValueError as exc:
@@ -529,21 +550,26 @@ def hub_relay_stop(name: str, relays_file: Path | None = None) -> int:
         return 1
 
     pid = cfg.get("pid")
-    if _pid_alive(pid, expected_comm="ffmpeg"):
+    if _relay_pid_alive(pid):
         try:
-            os.kill(int(pid), signal.SIGTERM)
+            _terminate_relay_pid(int(pid))
             print(f"Stopped RTMP relay '{clean_name}' (PID {pid}).")
         except OSError as exc:
             print(f"ERROR stopping relay '{clean_name}': {exc}", file=sys.stderr)
             return 1
-        time.sleep(0.1)
+        time.sleep(0.15)
         reap_children()
     else:
         print(f"RTMP relay '{clean_name}' was already stopped.")
 
-    cfg["pid"] = None
-    cfg["started_at"] = None
-    _save_relays(relays, relays_file=relays_file)
+    relays = _load_relays(relays_file=relays_file)
+    if clean_name in relays:
+        relays[clean_name]["pid"] = None
+        relays[clean_name]["started_at"] = None
+        relays[clean_name]["status"] = "stopped"
+        relays[clean_name]["restarts"] = 0
+        relays[clean_name]["last_error"] = None
+        _save_relays(relays, relays_file=relays_file)
     return 0
 
 

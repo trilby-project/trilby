@@ -234,6 +234,92 @@ def test_hub_transcribe_marker_passes_burn_none(tmp_path: Path, monkeypatch) -> 
     assert captured["burn"] is None
 
 
+def test_http_ui_clip_stream_range_and_security(tmp_path: Path, monkeypatch) -> None:
+    import trilby.hub.markers as markers_mod
+
+    rec_dir = tmp_path / "rec"
+    clips_dir = rec_dir / "clips"
+    clips_dir.mkdir(parents=True)
+    clip_file = clips_dir / "cam1_gol_abcd1234_crop.mp4"
+    clip_file.write_bytes(b"0123456789ABCDEF")
+
+    markers_file = tmp_path / "markers.json"
+    markers_file.write_text(
+        json.dumps(
+            {
+                "markers": [
+                    {
+                        "id": "abcd1234",
+                        "stream": "cam1",
+                        "label": "Gol",
+                        "created_at": 1700000000.0,
+                        "created_iso": "2026-12-21 21:00:00",
+                        "file": str(rec_dir / "cam1" / "a.mp4"),
+                        "offset_sec": 30,
+                        "pre_roll": 15,
+                        "duration": 30,
+                        "clip_start": 15,
+                        "rendered_file": str(clip_file),
+                        "rendered_files": [str(clip_file)],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(markers_mod, "MARKERS_FILE", markers_file)
+
+    server, token = create_hub_http_server("127.0.0.1", 0, csrf_token="clip-tok")
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        def raw_get(path: str, headers: dict | None = None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            hdrs = {"Host": f"127.0.0.1:{port}"}
+            hdrs.update(headers or {})
+            conn.request("GET", path, headers=hdrs)
+            resp = conn.getresponse()
+            body = resp.read()
+            rh = dict(resp.getheaders())
+            conn.close()
+            return resp.status, rh, body
+
+        # Missing token -> 403
+        assert raw_get(f"/api/clips/stream?id=abcd1234&file={clip_file.name}")[0] == 403
+        # Traversal attempt -> 400
+        assert raw_get(f"/api/clips/stream?id=abcd1234&file=../secret.mp4&token={token}")[0] == 400
+        # Full stream -> 200
+        st, rh, body = raw_get(f"/api/clips/stream?id=abcd1234&file={clip_file.name}&token={token}")
+        assert st == 200 and body == b"0123456789ABCDEF" and rh["Content-Type"] == "video/mp4"
+        # Byte-range request -> 206 Partial Content
+        st, rh, body = raw_get(
+            f"/api/clips/stream?id=abcd1234&file={clip_file.name}&token={token}",
+            headers={"Range": "bytes=2-5"},
+        )
+        assert st == 206 and body == b"2345" and rh["Content-Range"] == "bytes 2-5/16"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_relay_supervisor_state_updates(tmp_path: Path) -> None:
+    from trilby.hub.relay_supervisor import _update_relay_state
+    from trilby.hub.storage import _load_relays, _save_relays
+
+    relays_file = tmp_path / "relays.json"
+    _save_relays(
+        {"yt": {"stream": "cam1", "url": "rtmp://a.rtmp.youtube.com/live2/xxxx", "pid": 999999}},
+        relays_file=relays_file,
+    )
+    _update_relay_state("yt", relays_file, status="reconnecting", restarts=2, last_error="ffmpeg exited (code 1)")
+    saved = _load_relays(relays_file=relays_file)["yt"]
+    assert saved["status"] == "reconnecting"
+    assert saved["restarts"] == 2
+    assert "code 1" in saved["last_error"]
+
+
+
 
 def test_cue_marker_utc_podman_filename_and_unique_outputs(tmp_path: Path) -> None:
     """Podman containers write UTC filenames; markers must compute real offset and unique -o paths."""

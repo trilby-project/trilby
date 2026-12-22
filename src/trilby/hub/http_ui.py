@@ -17,6 +17,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+from pathlib import Path
 import secrets
 from typing import Any
 import urllib.parse
@@ -123,7 +124,7 @@ def create_hub_http_server(
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "frame-src http: https:; connect-src 'self'",
+                "frame-src http: https:; media-src 'self' blob:; connect-src 'self'",
             )
 
         def _send_bytes(self, code: int, content_type: str, payload: bytes) -> None:
@@ -216,6 +217,61 @@ def create_hub_http_server(
                 return
             if route == "/studio.js":
                 self._send_bytes(HTTPStatus.OK, "application/javascript; charset=utf-8", js_bytes)
+                return
+            if route == "/api/clips/stream":
+                qs = urllib.parse.parse_qs(parts.query)
+                given_tok = (self.headers.get("X-Trilby-Token") or qs.get("token", [""])[0]).strip()
+                if not given_tok or not hmac.compare_digest(given_tok, token):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Invalid or missing token."})
+                    return
+                mid = (qs.get("id", [""])[0]).strip()
+                fname = (qs.get("file", [""])[0]).strip()
+                if not mid or not fname or "/" in fname or "\\" in fname or ".." in fname:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid clip request."})
+                    return
+                marker = next((m for m in get_markers_data(limit=500) if m.get("id") == mid), None)
+                allowed_files = (marker.get("rendered_files") or []) if marker else []
+                clip_path = next((Path(p) for p in allowed_files if Path(p).name == fname), None)
+                if clip_path is None or not clip_path.is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Clip not found."})
+                    return
+                size = clip_path.stat().st_size
+                range_hdr = (self.headers.get("Range") or "").strip()
+                start, end = 0, max(0, size - 1)
+                status_code = HTTPStatus.OK
+                if range_hdr.startswith("bytes="):
+                    spec = range_hdr[6:].split(",", 1)[0].strip()
+                    if "-" in spec:
+                        s_part, e_part = spec.split("-", 1)
+                        try:
+                            if s_part:
+                                start = max(0, int(s_part))
+                            if e_part:
+                                end = min(size - 1, int(e_part))
+                            if start <= end < size:
+                                status_code = HTTPStatus.PARTIAL_CONTENT
+                        except ValueError:
+                            start, end = 0, max(0, size - 1)
+                length = max(0, end - start + 1) if size > 0 else 0
+                self.send_response(status_code)
+                self._write_security_headers()
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                if status_code == HTTPStatus.PARTIAL_CONTENT:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.send_header("Content-Length", str(length))
+                self.end_headers()
+                if length > 0:
+                    with clip_path.open("rb") as fh:
+                        fh.seek(start)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = fh.read(min(65536, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
                 return
             if route.startswith("/api/"):
                 given_token = (self.headers.get("X-Trilby-Token") or "").strip()

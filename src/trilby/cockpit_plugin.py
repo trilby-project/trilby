@@ -61,6 +61,7 @@ def render_cockpit_manifest() -> str:
             "script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; "
             "frame-src http: https:; "
+            "media-src 'self' blob:; "
             "connect-src 'self' ws: wss: http: https:;"
         ),
     }

@@ -52,6 +52,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   .dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }}
   .dot.on {{ background: var(--ok); box-shadow: 0 0 8px var(--ok); }}
   .dot.rec {{ background: var(--rec); box-shadow: 0 0 8px var(--rec); }}
+  .dot.warn {{ background: var(--warn); box-shadow: 0 0 8px var(--warn); }}
   .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }}
   .card h2 {{ font-size: 0.92rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; }}
@@ -183,6 +184,7 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
           </select>
         </div>
         <label class="chk"><input id="mkSubs" type="checkbox" /> + Subs</label>
+        <label class="chk"><input id="mkClean" type="checkbox" /> Clean Audio</label>
         <button type="button" class="mark-btn" data-action="add-marker">&#9733; Mark Now</button>
       </div>
       <div id="mkMsg" class="msg"></div>
@@ -224,6 +226,21 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
         <button type="button" data-action="close-dir-modal">Cancel</button>
         <button type="button" class="primary" data-action="choose-dir">Select this folder</button>
       </div>
+    </div>
+  </div>
+
+  <div id="clipModal" class="modal-bg">
+    <div class="modal" style="max-width:480px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong id="clipModalTitle" style="font-size:0.95rem;">Clip Preview</strong>
+        <button type="button" data-action="close-clip-modal">&times;</button>
+      </div>
+      <div id="clipVariantRow" style="display:none;align-items:center;gap:8px;">
+        <label for="clipVariantSel" style="font-size:0.8rem;color:var(--muted);">Clip:</label>
+        <select id="clipVariantSel" style="flex:1;"></select>
+      </div>
+      <video id="clipVideo" controls playsinline style="width:100%;max-height:64vh;background:#000;border-radius:6px;"></video>
+      <div id="clipModalMsg" class="meta" style="margin-top:0;"></div>
     </div>
   </div>
 
@@ -482,14 +499,20 @@ const Transport = {
     return await httpPost("/api/markers/clear", {});
   },
 
-  async renderMarker(id, layout, subs) {
+  async renderMarker(id, layout, subs, cleanAudio) {
     if (MODE === "cockpit") {
       const args = ["hub", "clip", id, "--layout", layout || "crop"];
       if (subs) args.push("--subs");
+      if (cleanAudio) args.push("--clean-audio");
       const r = await runCockpitCli(args);
       return { ok: r.ok, output_file: null, error: r.ok ? null : (r.out || r.err) };
     }
-    return await httpPost("/api/markers/render", { id, layout: layout || "crop", subs: Boolean(subs) });
+    return await httpPost("/api/markers/render", {
+      id,
+      layout: layout || "crop",
+      subs: Boolean(subs),
+      clean_audio: Boolean(cleanAudio)
+    });
   },
 
   async transcribeMarker(id) {
@@ -624,12 +647,17 @@ function renderRelays(data) {
         const btn = r.running
           ? `<button type="button" class="rec-on" data-action="relay-op" data-op="stop" data-name="${esc(r.name)}">STOP</button>`
           : `<button type="button" class="ok-btn" data-action="relay-op" data-op="start" data-name="${esc(r.name)}">START LIVE</button>`;
+        const isReconn = Boolean(r.running && r.status === "reconnecting");
+        const dotCls = isReconn ? "warn" : (r.running ? "rec" : "");
+        const stateTxt = isReconn
+          ? `RECONNECTING (#${r.restarts || 1})`
+          : (r.running ? "STREAMING" : "STOPPED");
         const timerSpan = (r.running && r.started_at)
           ? ` <span class="timer live-timer" data-since="${esc(r.started_at)}">${esc(fmtElapsed(r.started_at))}</span>`
           : "";
         return `<tr>
           <td><strong>${esc(r.name)}</strong></td>
-          <td><span class="badge"><span class="dot ${r.running ? "rec" : ""}"></span>${r.running ? "STREAMING" : "STOPPED"}${timerSpan}</span></td>
+          <td><span class="badge"><span class="dot ${dotCls}"></span>${stateTxt}${timerSpan}</span></td>
           <td>${esc(r.stream)}</td>
           <td style="font-family:ui-monospace,monospace;font-size:0.8rem;">${esc(r.url_masked)}</td>
           <td style="display:flex;gap:6px;">
@@ -743,6 +771,10 @@ function renderMarkers(data) {
         const renderBtn = m.file
           ? `<button type="button" class="ok-btn" data-action="render-marker" data-id="${esc(m.id)}">Render Clip</button>`
           : `<button type="button" disabled style="opacity:0.45;">No file</button>`;
+        const hasRendered = Boolean((m.rendered_files && m.rendered_files.length) || m.rendered_file);
+        const previewBtn = hasRendered
+          ? `<button type="button" class="webrtc-btn" data-action="preview-marker" data-id="${esc(m.id)}">&#9654; Preview</button>`
+          : "";
         const trBtn = m.file
           ? `<button type="button" data-action="transcribe-marker" data-id="${esc(m.id)}">Transcribe</button>`
           : "";
@@ -762,6 +794,7 @@ function renderMarkers(data) {
           <td><div style="font-family:ui-monospace,monospace;font-size:0.78rem;">${esc(fname)}</div><div class="meta" style="margin-top:2px;">${esc(rangeInfo)}</div>${renderedInfo}${trInfo}</td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
             ${renderBtn}
+            ${previewBtn}
             ${trBtn}
             ${copyBtn}
             <button type="button" class="danger" data-action="remove-marker" data-id="${esc(m.id)}">&times;</button>
@@ -909,6 +942,77 @@ async function loadDirModal(path) {
   } catch (e) {
     listEl.innerHTML = `<div class="msg err" style="padding:12px;">${esc(e.message || String(e))}</div>`;
   }
+}
+
+let activeClipBlobUrl = null;
+let previewMarkerId = "";
+
+function closeClipModal() {
+  const modal = document.getElementById("clipModal");
+  const vid = document.getElementById("clipVideo");
+  if (vid) {
+    vid.pause();
+    vid.removeAttribute("src");
+    vid.load();
+  }
+  if (activeClipBlobUrl) {
+    URL.revokeObjectURL(activeClipBlobUrl);
+    activeClipBlobUrl = null;
+  }
+  if (modal) modal.classList.remove("open");
+}
+
+async function loadClipVideo(markerId, fullPath) {
+  const vid = document.getElementById("clipVideo");
+  const msg = document.getElementById("clipModalMsg");
+  if (!vid || !fullPath) return;
+  if (activeClipBlobUrl) {
+    URL.revokeObjectURL(activeClipBlobUrl);
+    activeClipBlobUrl = null;
+  }
+  const fname = fullPath.split("/").pop();
+  if (msg) msg.textContent = `Loading ${fname}...`;
+  try {
+    if (MODE === "cockpit" && typeof cockpit !== "undefined") {
+      const fh = cockpit.file(fullPath, { binary: true });
+      const data = await fh.read();
+      fh.close();
+      if (!data) throw new Error("Could not read clip file.");
+      const blob = new Blob([data], { type: "video/mp4" });
+      activeClipBlobUrl = URL.createObjectURL(blob);
+      vid.src = activeClipBlobUrl;
+    } else {
+      vid.src = `/api/clips/stream?id=${encodeURIComponent(markerId)}&file=${encodeURIComponent(fname)}&token=${encodeURIComponent(CSRF_TOKEN)}`;
+    }
+    if (msg) msg.textContent = fullPath;
+    vid.play().catch(() => {});
+  } catch (e) {
+    if (msg) msg.textContent = `Preview error: ${e.message || e}`;
+  }
+}
+
+async function openClipModal(markerId) {
+  const markers = (lastStatus && lastStatus.markers) ? lastStatus.markers : [];
+  const m = markers.find(x => x.id === markerId);
+  if (!m) return;
+  const files = (m.rendered_files && m.rendered_files.length)
+    ? m.rendered_files
+    : (m.rendered_file ? [m.rendered_file] : []);
+  if (!files.length) return;
+
+  previewMarkerId = markerId;
+  const modal = document.getElementById("clipModal");
+  const title = document.getElementById("clipModalTitle");
+  const row = document.getElementById("clipVariantRow");
+  const sel = document.getElementById("clipVariantSel");
+  if (title) title.textContent = `Preview · ${m.stream} (${m.label})`;
+  if (sel && row) {
+    sel.innerHTML = files.map(p => `<option value="${esc(p)}">${esc(p.split("/").pop())}</option>`).join("");
+    sel.value = files[files.length - 1];
+    row.style.display = files.length > 1 ? "flex" : "none";
+  }
+  if (modal) modal.classList.add("open");
+  await loadClipVideo(markerId, files[files.length - 1]);
 }
 
 function scheduleNextPoll() {
@@ -1077,20 +1181,22 @@ document.addEventListener("click", async (ev) => {
     if (!id) return;
     const layout = document.getElementById("mkLayout")?.value || "crop";
     const subs = Boolean(document.getElementById("mkSubs")?.checked);
+    const cleanAudio = Boolean(document.getElementById("mkClean")?.checked);
     const msg = document.getElementById("mkMsg");
     const oldText = btn.textContent;
     btn.disabled = true;
-    btn.textContent = subs ? "Rendering + Subs..." : "Rendering...";
+    btn.textContent = (subs || cleanAudio) ? "Rendering (AI)..." : "Rendering...";
+    const tags = [layout, subs ? "subs" : "", cleanAudio ? "clean" : ""].filter(Boolean).join(" + ");
     if (msg) {
       msg.className = "msg";
-      msg.textContent = `Rendering 9:16 (${layout}${subs ? " + subs" : ""}) clip for marker ${id}...`;
+      msg.textContent = `Rendering 9:16 (${tags}) clip for marker ${id}...`;
     }
     try {
-      const out = await Transport.renderMarker(id, layout, subs);
+      const out = await Transport.renderMarker(id, layout, subs, cleanAudio);
       if (msg) {
         msg.className = out.ok ? "msg ok" : "msg err";
         msg.textContent = out.ok
-          ? (out.output_file ? `Clip rendered: ${out.output_file}` : `Clip rendered (${layout}${subs ? "+subs" : ""}) for marker ${id}.`)
+          ? (out.output_file ? `Clip rendered: ${out.output_file}` : `Clip rendered (${tags}) for marker ${id}.`)
           : (out.error || "Failed to render clip.");
       }
       await pollStatus();
@@ -1100,6 +1206,15 @@ document.addEventListener("click", async (ev) => {
       btn.disabled = false;
       btn.textContent = oldText;
     }
+    return;
+  }
+  if (act === "preview-marker") {
+    const id = btn.dataset.id;
+    if (id) await openClipModal(id);
+    return;
+  }
+  if (act === "close-clip-modal") {
+    closeClipModal();
     return;
   }
   if (act === "transcribe-marker") {
@@ -1174,6 +1289,9 @@ document.addEventListener("click", async (ev) => {
 });
 
 document.getElementById("camName")?.addEventListener("input", refreshUrls);
+document.getElementById("clipVariantSel")?.addEventListener("change", (ev) => {
+  if (previewMarkerId && ev.target.value) loadClipVideo(previewMarkerId, ev.target.value);
+});
 document.getElementById("mvCols")?.addEventListener("change", () => renderMultiview(true));
 document.getElementById("mvProto")?.addEventListener("change", () => renderMultiview(true));
 document.getElementById("segSelect")?.addEventListener("change", async (ev) => {
