@@ -161,3 +161,5 @@ trilby clip "/home/user/Videos/video.mp4" -s 120 -t 35 --layout blur --clean-aud
    - Always use generic example paths (`/home/user/Videos/video.mp4`), never personal local paths.
    - Maintain a sober engineering tone focused on technical excellence and verifiable results. Do not document unimplemented features.
    - Never commit temporary files, logs, or test media into the Git repository.
+6. **Real end-to-end smoke test before reporting done:** mocked unit tests (`pytest`) are mandatory but never sufficient on their own for features touching `ffmpeg`, MediaMTX, PipeWire, V4L2, Podman, or the Web/Cockpit UI. Before telling the user a feature is ready, run a real live smoke check (execute the actual CLI command and inspect real logs/tracks/output) so runtime issues (permissions, binary vs. text streams, codec flags, missing JSON keys) are caught in one pass instead of back-and-forth turns.
+7. **Keep modules focused:** split new subsystems into dedicated modules before a file grows past ~400–500 lines, and never duplicate UI/logic across `:8765` and Cockpit (`:9090`).
