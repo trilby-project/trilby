@@ -182,15 +182,16 @@ def test_http_ui_markers_endpoints_require_token(tmp_path: Path, monkeypatch) ->
 def test_marker_output_paths_preserve_crop_blur_and_subs() -> None:
     from trilby.hub.markers import _build_marker_output_path
 
-    p_crop = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="crop", subs=False)
-    p_blur = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="blur", subs=False)
-    p_crop_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="crop", subs=True)
-    p_blur_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Gol", "/rec", layout="blur", subs=True)
+    ts = "2026-12-21 22:40:15"
+    p_crop = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Highlight", "/rec", layout="crop", subs=False, created_iso=ts)
+    p_blur = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "Highlight", "/rec", layout="blur", subs=False, created_iso=ts)
+    p_crop_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "triple", "/rec", layout="crop", subs=True, created_iso=ts)
+    p_blur_subs = _build_marker_output_path("/rec/cam1/a.mp4", "cam1", "abcd1234", "triple", "/rec", layout="blur", subs=True, clean_audio=True, created_iso=ts)
     assert len({p_crop, p_blur, p_crop_subs, p_blur_subs}) == 4
-    assert p_crop.endswith("_abcd1234_crop.mp4")
-    assert p_blur.endswith("_abcd1234_blur.mp4")
-    assert p_crop_subs.endswith("_abcd1234_crop_subs.mp4")
-    assert p_blur_subs.endswith("_abcd1234_blur_subs.mp4")
+    assert p_crop.endswith("/cam1_2026-12-21_22-40-15_crop.mp4")
+    assert p_blur.endswith("/cam1_2026-12-21_22-40-15_blur.mp4")
+    assert p_crop_subs.endswith("/cam1_2026-12-21_22-40-15_triple_crop_subs.mp4")
+    assert p_blur_subs.endswith("/cam1_2026-12-21_22-40-15_triple_blur_subs_clean.mp4")
 
 
 def test_hub_transcribe_marker_passes_burn_none(tmp_path: Path, monkeypatch) -> None:

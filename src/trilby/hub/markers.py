@@ -122,6 +122,30 @@ def _find_active_recording_block(
     return active, prev, offset_sec
 
 
+def _format_ts_slug(created_iso: str | None = None, created_at: float | None = None) -> str:
+    if created_iso:
+        cleaned = created_iso.strip().replace(" ", "_").replace(":", "-")
+        if re.match(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", cleaned):
+            return cleaned
+    ts = created_at if created_at is not None else time.time()
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d_%H-%M-%S")
+
+
+def _build_marker_stem(
+    stream: str,
+    label: str,
+    created_iso: str | None = None,
+    created_at: float | None = None,
+) -> str:
+    ts_slug = _format_ts_slug(created_iso=created_iso, created_at=created_at)
+    raw_label = (label or "").strip()
+    if raw_label and raw_label.lower() != "highlight":
+        slug = _SAFE_SLUG_RE.sub("_", raw_label.lower()).strip("_")[:24]
+    else:
+        slug = ""
+    return f"{stream}_{ts_slug}_{slug}" if slug else f"{stream}_{ts_slug}"
+
+
 def _build_marker_output_path(
     file_path: str | None,
     stream: str,
@@ -131,18 +155,20 @@ def _build_marker_output_path(
     layout: str = "crop",
     subs: bool = False,
     clean_audio: bool = False,
+    created_iso: str | None = None,
+    created_at: float | None = None,
 ) -> str | None:
     if not file_path:
         return None
-    slug = _SAFE_SLUG_RE.sub("_", (label or "clip").strip().lower()).strip("_")[:24] or "clip"
     base = Path(recordings_dir or _get_recordings_dir_str()).expanduser()
     clips_dir = base / "clips"
+    stem = _build_marker_stem(stream, label, created_iso=created_iso, created_at=created_at)
     suffix = f"_{layout}"
     if subs:
         suffix += "_subs"
     if clean_audio:
         suffix += "_clean"
-    return str(clips_dir / f"{stream}_{slug}_{marker_id}{suffix}.mp4")
+    return str(clips_dir / f"{stem}{suffix}.mp4")
 
 
 def _build_clip_command(
@@ -193,7 +219,12 @@ def get_markers_data(
         duration = int(m.get("duration", 30))
         file_str = str(m["file"]) if m.get("file") else None
         out_path = str(m["output_path"]) if m.get("output_path") else _build_marker_output_path(
-            file_str, mstream, mid, mlabel
+            file_str,
+            mstream,
+            mid,
+            mlabel,
+            created_iso=str(m.get("created_iso", "")),
+            created_at=float(m.get("created_at", 0.0)) or None,
         )
         raw_rendered = m.get("rendered_files")
         rendered_files = [str(p) for p in raw_rendered if p] if isinstance(raw_rendered, list) else []
@@ -261,13 +292,16 @@ def hub_add_marker(
     clip_start = max(0, offset_sec - pre_roll) if offset_sec is not None else None
     crosses_boundary = offset_sec is not None and offset_sec < pre_roll and prev_mp4 is not None
     mid = secrets.token_hex(4)
+    created_iso = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
     file_str = str(active_mp4) if active_mp4 else None
     out_path = _build_marker_output_path(
         file_str,
         clean_stream,
         mid,
-        clean_label or "Highlight",
+        clean_label,
         recordings_dir=recordings_dir,
+        created_iso=created_iso,
+        created_at=now,
     )
 
     entry: dict[str, Any] = {
@@ -275,7 +309,7 @@ def hub_add_marker(
         "stream": clean_stream,
         "label": clean_label or "Highlight",
         "created_at": now,
-        "created_iso": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S"),
+        "created_iso": created_iso,
         "file": file_str,
         "prev_file": str(prev_mp4) if crosses_boundary else None,
         "offset_sec": offset_sec,
@@ -366,10 +400,12 @@ def hub_render_marker(
             str(src_file),
             str(target.get("stream", "cam1")),
             clean_id,
-            str(target.get("label", "clip")),
+            str(target.get("label", "")),
             layout=layout,
             subs=subs,
             clean_audio=clean_audio,
+            created_iso=str(target.get("created_iso", "")),
+            created_at=float(target.get("created_at", 0.0)) or None,
         )
     )
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
@@ -430,10 +466,15 @@ def hub_transcribe_marker(
     clip_start = int(target.get("clip_start") or 0)
     duration = int(target.get("duration") or 30)
     stream = str(target.get("stream", "cam1"))
-    slug = _SAFE_SLUG_RE.sub("_", str(target.get("label", "clip")).strip().lower()).strip("_")[:24] or "clip"
     clips_dir = Path(_get_recordings_dir_str()).expanduser() / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
-    stem_path = clips_dir / f"{stream}_{slug}_{clean_id}"
+    stem_name = _build_marker_stem(
+        stream,
+        str(target.get("label", "")),
+        created_iso=str(target.get("created_iso", "")),
+        created_at=float(target.get("created_at", 0.0)) or None,
+    )
+    stem_path = clips_dir / stem_name
     srt_path = stem_path.with_suffix(".srt")
     ass_path = stem_path.with_suffix(".ass")
     json_path = stem_path.with_suffix(".json")

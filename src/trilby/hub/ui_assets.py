@@ -61,13 +61,14 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   th {{ color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }}
   button {{ cursor: pointer; border: 1px solid #2E323E; background: #1E2028; color: #8E95A5; padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }}
   button:hover {{ background: #252832; border-color: #4B5263; color: #CBD5E1; }}
-  button.is-active, button.primary {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); box-shadow: 0 0 10px rgba(226, 232, 240, 0.14); }}
-  button.primary:hover {{ background: rgba(226, 232, 240, 0.22); border-color: #F8FAFC; color: #FFFFFF; }}
+  button.is-active {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); box-shadow: 0 0 10px rgba(226, 232, 240, 0.14); }}
+  button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
+  button.primary:hover {{ background: #6c7cff; border-color: #6c7cff; color: #fff; }}
   button.rec-off {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
   button.rec-off:hover {{ background: rgba(239, 68, 68, 0.18); border-color: #EF4444; color: #FCA5A5; }}
   button.rec-on {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; text-shadow: 0 0 8px rgba(239, 68, 68, 0.55); box-shadow: 0 0 12px rgba(239, 68, 68, 0.25); }}
-  button.ok-btn {{ background: rgba(226, 232, 240, 0.14); border-color: #CBD5E1; color: #F8FAFC; text-shadow: 0 0 8px rgba(248, 250, 252, 0.45); }}
-  button.ok-btn:hover {{ background: rgba(226, 232, 240, 0.22); border-color: #F8FAFC; color: #FFFFFF; }}
+  button.ok-btn {{ background: rgba(34, 197, 94, 0.14); border-color: #22c55e; color: #4ade80; text-shadow: 0 0 8px rgba(34, 197, 94, 0.45); box-shadow: 0 0 10px rgba(34, 197, 94, 0.16); }}
+  button.ok-btn:hover {{ background: rgba(34, 197, 94, 0.28); border-color: #4ade80; color: #dcfce7; text-shadow: 0 0 10px rgba(74, 222, 128, 0.7); box-shadow: 0 0 14px rgba(34, 197, 94, 0.35); }}
   button.danger {{ background: rgba(239, 68, 68, 0.10); border-color: #7F1D1D; color: #F87171; }}
   button.danger:hover {{ background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FCA5A5; box-shadow: 0 0 10px rgba(239, 68, 68, 0.22); }}
   button.mark-btn, button.mark-row-btn {{ background: #1E2028; border-color: #2E323E; color: #8E95A5; }}
@@ -894,7 +895,12 @@ async function pollStatus() {
               <td>${p.readers_count}</td>
               <td style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${recBtn}
-                <button type="button" class="mark-row-btn" data-action="quick-mark" data-name="${esc(p.name)}"><span class="star-ico">&#9733;</span> Mark</button>
+                ${(() => {
+                  const isFlashing = Date.now() < (markFlashUntil["stream:" + p.name] || 0);
+                  return isFlashing
+                    ? `<button type="button" class="mark-row-btn mark-flash" data-action="quick-mark" data-name="${esc(p.name)}">&#10003; Marked</button>`
+                    : `<button type="button" class="mark-row-btn" data-action="quick-mark" data-name="${esc(p.name)}"><span class="star-ico">&#9733;</span> Mark</button>`;
+                })()}
                 <button type="button" class="webrtc-btn" data-action="open-url" data-url="${esc(prevUrl)}">WebRTC</button>
                 <button type="button" class="hls-btn" data-action="open-url" data-url="${esc(hlsUrl)}">HLS</button>
               </td>
@@ -947,6 +953,36 @@ async function loadDirModal(path) {
   } catch (e) {
     listEl.innerHTML = `<div class="msg err" style="padding:12px;">${esc(e.message || String(e))}</div>`;
   }
+}
+
+const MARK_FLASH_MS = 900;
+const markFlashUntil = Object.create(null);
+
+function triggerMarkFlash(flashKey, btn) {
+  markFlashUntil[flashKey] = Date.now() + MARK_FLASH_MS;
+  if (btn) {
+    btn.classList.add("mark-flash");
+    btn.textContent = "\u2713 Marked";
+  }
+  setTimeout(() => {
+    if (Date.now() < (markFlashUntil[flashKey] || 0)) return;
+    delete markFlashUntil[flashKey];
+    if (flashKey === "bottom") {
+      const b = document.querySelector('button[data-action="add-marker"]');
+      if (b) {
+        b.classList.remove("mark-flash");
+        b.innerHTML = `<span class="star-ico">&#9733;</span> Mark Now`;
+      }
+    } else {
+      const streamName = flashKey.slice("stream:".length);
+      document.querySelectorAll('button[data-action="quick-mark"]').forEach(b => {
+        if (b.dataset.name === streamName) {
+          b.classList.remove("mark-flash");
+          b.innerHTML = `<span class="star-ico">&#9733;</span> Mark`;
+        }
+      });
+    }
+  }, MARK_FLASH_MS);
 }
 
 let activeClipBlobUrl = null;
@@ -1163,13 +1199,8 @@ document.addEventListener("click", async (ev) => {
       msg.textContent = out.ok ? `Marker saved on '${stream}'.` : (out.error || "Failed to save marker.");
     }
     if (out.ok) {
-      const oldHtml = btn.innerHTML;
-      btn.classList.add("mark-flash");
-      btn.textContent = "\u2713 Marked";
-      setTimeout(() => {
-        btn.classList.remove("mark-flash");
-        btn.innerHTML = oldHtml;
-      }, 450);
+      const flashKey = act === "quick-mark" ? `stream:${stream}` : "bottom";
+      triggerMarkFlash(flashKey, btn);
       if (document.getElementById("mkLabel")) {
         document.getElementById("mkLabel").value = "";
       }
