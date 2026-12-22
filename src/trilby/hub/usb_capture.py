@@ -43,8 +43,8 @@ def _validate_audio_source(audio: str) -> str:
 def list_audio_sources_data() -> list[dict[str, str]]:
     """List PipeWire/PulseAudio microphone & HDMI audio inputs for USB capture."""
     out: list[dict[str, str]] = [
-        {"id": "none", "name": "None (video only)"},
         {"id": "default", "name": "Default Mic (PipeWire)"},
+        {"id": "none", "name": "None (video only)"},
     ]
     pactl = shutil.which("pactl")
     if not pactl:
@@ -263,9 +263,9 @@ def _build_usb_ffmpeg_cmd(
     if clean_audio != "none":
         encs = get_ffmpeg_encoders(ffmpeg_bin)
         audio_out = (
-            ["-c:a", "libopus", "-b:a", "128k", "-ar", "48000"]
+            ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "libopus", "-b:a", "128k", "-ar", "48000"]
             if "libopus" in encs
-            else ["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
+            else ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
         )
     else:
         audio_out = ["-an"]
@@ -352,8 +352,11 @@ def hub_add_usb(
     if _pid_alive(prev_pid, expected_comm="ffmpeg"):
         with contextlib.suppress(OSError):
             os.kill(int(prev_pid), signal.SIGTERM)
-        time.sleep(0.1)
-        reap_children()
+        for _ in range(15):
+            time.sleep(0.1)
+            reap_children()
+            if not _pid_alive(prev_pid, expected_comm="ffmpeg"):
+                break
 
     sources[clean_name] = {
         "device": clean_dev,
