@@ -59,13 +59,19 @@ def render_studio_html(mode: str = "http", csrf_token: str = "") -> str:
   th {{ color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }}
   button {{ cursor: pointer; border: 1px solid var(--border); background: #232838; color: var(--text); padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; }}
   button:hover {{ background: #2d3448; }}
+  button.rec-off {{ background: rgba(239, 68, 68, 0.13); border-color: #ef4444; color: #fca5a5; }}
+  button.rec-off:hover {{ background: rgba(239, 68, 68, 0.25); color: #fff; }}
   button.rec-on {{ background: var(--rec); border-color: var(--rec); color: #fff; }}
   button.ok-btn {{ background: #15803d; border-color: #15803d; color: #fff; }}
   button.danger {{ border-color: #7f1d1d; color: #fca5a5; }}
   button.danger:hover {{ background: #7f1d1d; color: #fff; }}
   button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
-  button.mark-btn {{ background: #3b2f0b; border-color: #a16207; color: #fde047; }}
-  button.mark-btn:hover {{ background: #524110; }}
+  button.mark-btn {{ background: rgba(234, 179, 8, 0.14); border-color: #eab308; color: #fde047; }}
+  button.mark-btn:hover {{ background: rgba(234, 179, 8, 0.26); }}
+  button.webrtc-btn {{ background: rgba(0, 180, 216, 0.14); border-color: #00b4d8; color: #38e8ff; }}
+  button.webrtc-btn:hover {{ background: rgba(0, 180, 216, 0.26); }}
+  button.hls-btn {{ background: rgba(249, 115, 22, 0.14); border-color: #f97316; color: #fdba74; }}
+  button.hls-btn:hover {{ background: rgba(249, 115, 22, 0.26); }}
   .timer {{ font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 0.78rem; opacity: 0.92; margin-left: 2px; }}
   .url-row {{ display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }}
   .url-label {{ width: 175px; font-size: 0.82rem; color: var(--muted); flex-shrink: 0; }}
@@ -838,7 +844,7 @@ async function pollStatus() {
             const mb = (p.bytes_received / (1024 * 1024)).toFixed(1);
             const recBtn = p.recording
               ? `<button type="button" class="rec-on" data-action="toggle-rec" data-name="${esc(p.name)}" data-rec="1">STOP REC</button>`
-              : `<button type="button" data-action="toggle-rec" data-name="${esc(p.name)}" data-rec="0">REC (fMP4)</button>`;
+              : `<button type="button" class="rec-off" data-action="toggle-rec" data-name="${esc(p.name)}" data-rec="0">&#9679; REC</button>`;
             const prevUrl = `http://${host}:8889/${encodeURIComponent(p.name)}`;
             const hlsUrl = `http://${host}:8888/${encodeURIComponent(p.name)}`;
             const since = p.recording ? (p.rec_started_at || p.ready_at) : (p.ready ? p.ready_at : null);
@@ -854,8 +860,8 @@ async function pollStatus() {
               <td style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${recBtn}
                 <button type="button" class="mark-btn" data-action="quick-mark" data-name="${esc(p.name)}">&#9733; Mark</button>
-                <button type="button" data-action="open-url" data-url="${esc(prevUrl)}">WebRTC</button>
-                <button type="button" data-action="open-url" data-url="${esc(hlsUrl)}">HLS</button>
+                <button type="button" class="webrtc-btn" data-action="open-url" data-url="${esc(prevUrl)}">WebRTC</button>
+                <button type="button" class="hls-btn" data-action="open-url" data-url="${esc(hlsUrl)}">HLS</button>
               </td>
             </tr>`;
           }).join("")}
