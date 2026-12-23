@@ -41,7 +41,7 @@ trilby check
 
 ---
 
-## Comandos disponibles (`v0.9.6`)
+## Comandos disponibles (`v0.9.7`)
 
 ### 1. `trilby check`
 Audita tu sistema Linux (solo lectura, sin modificar nada) para producción audiovisual, grabación y streaming:
@@ -145,7 +145,7 @@ trilby mic off
 ```
 
 ### 6. `trilby mcp`
-Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 11 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_hub_relay`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
+Servidor **Model Context Protocol (MCP)** sin dependencias externas sobre `stdio` (JSON-RPC 2.0) que expone las 13 herramientas de Trilby (`trilby_check`, `trilby_transcribe`, `trilby_audio`, `trilby_extract`, `trilby_mic_status`, `trilby_hub_status`, `trilby_hub_record`, `trilby_hub_add_camera`, `trilby_hub_remove_camera`, `trilby_hub_relay`, `trilby_hub_markers`, `trilby_hub_usb`, `trilby_clip`) de forma nativa a cualquier cliente IA compatible (Antigravity, Claude Desktop/Code, Codex, OpenCode, Cursor).
 
 Configuración en tu cliente MCP (ej. `~/.gemini/config/mcp_config.json` o `claude_desktop_config.json`):
 

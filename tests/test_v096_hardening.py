@@ -15,8 +15,9 @@ import urllib.request
 
 import pytest
 
+from trilby.audio import run_audio
 from trilby.check import check_gpu_and_codecs
-from trilby.encoders import download_verified_binary
+from trilby.encoders import download_verified_binary, resolve_audio_output_path
 from trilby.hub.http_ui import _call_capturing_output, create_hub_http_server
 from trilby.hub.markers import (
     _probe_media_duration,
@@ -449,3 +450,23 @@ def test_p1_04_recordings_dir_and_fs_list_confined_to_allowed_roots(
     # list_directories_data must clamp /etc back to user's home
     listed = list_directories_data("/etc")
     assert listed["path"] == str(Path.home().resolve())
+
+
+def test_v097_audio_early_tone_validation_and_mp3_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Invalid tone must fail immediately without touching DeepFilterNet
+    sample = tmp_path / "in.wav"
+    sample.write_bytes(b"RIFF")
+    monkeypatch.setattr("trilby.audio._find_deepfilter", lambda: (_ for _ in ()).throw(AssertionError("should not run")))
+    assert run_audio(str(sample), tone="invalid_preset") == 1
+
+    # When libmp3lame is missing (ffmpeg-free), .mp3 output path rewrites cleanly to .m4a
+    monkeypatch.setattr("trilby.encoders.get_ffmpeg_encoders", lambda ffmpeg_bin="ffmpeg": {"aac", "libopus"})
+    rewritten, changed = resolve_audio_output_path(tmp_path / "voice.mp3")
+    assert changed is True and rewritten == tmp_path / "voice.m4a"
+
+    # When libmp3lame is present, .mp3 stays .mp3
+    monkeypatch.setattr("trilby.encoders.get_ffmpeg_encoders", lambda ffmpeg_bin="ffmpeg": {"libmp3lame", "aac"})
+    kept, changed2 = resolve_audio_output_path(tmp_path / "voice.mp3")
+    assert changed2 is False and kept == tmp_path / "voice.mp3"

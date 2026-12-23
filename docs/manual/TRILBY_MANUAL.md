@@ -1,6 +1,6 @@
 > **English** | [Español](TRILBY_MANUAL.es.md)
 
-# Trilby Technical Reference Manual (`v0.9.6`)
+# Trilby Technical Reference Manual (`v0.9.7`)
 
 **Open audiovisual engineering, broadcast ingest, and AI/MCP automation for Fedora and the RPM ecosystem.**
 
@@ -48,7 +48,7 @@ Trilby is structured in three decoupled layers built on permissive open-source f
 │  LAYER 3 · Trilby Factory (AI Post-Production & Agent Automation)          │
 │  trilby transcribe (faster-whisper isolated uv env -> .json / .ass / .srt) │
 │  trilby clip       (Single-pass 1080x1920 crop/blur + CAS + vertical .ass) │
-│  trilby mcp        (Zero-dependency JSON-RPC 2.0 MCP server, 11 tools)     │
+│  trilby mcp        (Zero-dependency JSON-RPC 2.0 MCP server, 13 tools)     │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 

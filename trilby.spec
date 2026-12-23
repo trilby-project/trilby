@@ -1,5 +1,5 @@
 Name:           trilby
-Version:        0.9.6
+Version:        0.9.7
 Release:        1%{?dist}
 Summary:        Open audiovisual engineering CLI for Fedora and the RPM ecosystem
 
@@ -20,6 +20,7 @@ Recommends:     pipewire-utils
 Recommends:     podman
 Recommends:     libva-utils
 Recommends:     v4l-utils
+Recommends:     uv
 
 %description
 Trilby is an open audiovisual production, broadcast ingest, and AI/MCP
@@ -65,10 +66,14 @@ fi
 %doc README.md README.es.md AGENTS.md CONTRIBUTING.md CONTRIBUTING.es.md
 %doc docs/MANIFESTO.md docs/MANIFESTO.es.md docs/guides docs/manual
 %{_bindir}/trilby
-%dir %{_datadir}/cockpit
 %{_datadir}/cockpit/trilby-hub/
 
 %changelog
+* Wed Dec 23 2026 Trilby Project <trilbynews@gmail.com> - 0.9.7-1
+- Add `trilby_hub_markers` and `trilby_hub_usb` MCP tools (13 tools total) with strict schema validation
+- Validate `trilby audio --tone` preset up front before running DeepFilterNet
+- Rewrite `.mp3` output paths to `.m4a` with a warning when `libmp3lame` is absent (`ffmpeg-free`)
+- Clean up Cockpit directory ownership in `trilby.spec` and add `Recommends: uv`
 * Tue Dec 22 2026 Trilby Project <trilbynews@gmail.com> - 0.9.6-1
 - Stitch previous fMP4 block automatically when Cue Marker pre-roll crosses a block boundary
 - Fix RTMP relay supervisor lifecycle (clean process-group stop on URL update and remove)

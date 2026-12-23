@@ -21,6 +21,7 @@ import tempfile
 from trilby.encoders import (
     default_audio_extension,
     download_verified_binary,
+    resolve_audio_output_path,
     select_audio_encode_args,
     select_h264_video_args,
 )
@@ -180,6 +181,12 @@ def _apply_tone_and_export(
     if keep_video:
         rc = _run_ffmpeg(_build_keep_video_ffmpeg_args(src, toned_wav, out_path, trim, start))
     else:
+        out_path, switched = resolve_audio_output_path(out_path)
+        if switched:
+            print(
+                f"WARN: 'libmp3lame' is not available in ffmpeg; writing AAC to '{out_path}' instead.",
+                file=sys.stderr,
+            )
         audio_args = select_audio_encode_args(out_path)
         rc = _run_ffmpeg(["-i", str(toned_wav), *audio_args, str(out_path)])
 
@@ -198,6 +205,11 @@ def run_audio(
     keep_video: bool = False,
 ) -> int:
     """Clean voice audio using DeepFilterNet and apply the chosen FFmpeg tone preset."""
+    if tone != "compare" and tone not in TONE_CHAINS:
+        valid = ", ".join([*TONE_CHAINS.keys(), "compare"])
+        print(f"ERROR: Unknown audio tone '{tone}'. Valid presets: {valid}.", file=sys.stderr)
+        return 1
+
     src = Path(input_file).expanduser().resolve()
     if not src.is_file():
         print(f"ERROR: File not found: '{input_file}'", file=sys.stderr)

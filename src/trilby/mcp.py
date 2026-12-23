@@ -21,7 +21,12 @@ from trilby.clip import run_clip
 from trilby.extract import run_extract
 from trilby.hub import (
     get_hub_status_data,
+    get_markers_data,
+    get_usb_sources_data,
     hub_add_camera,
+    hub_add_marker,
+    hub_add_usb,
+    hub_clear_markers,
     hub_record,
     hub_relay_add,
     hub_relay_list,
@@ -29,7 +34,15 @@ from trilby.hub import (
     hub_relay_start,
     hub_relay_stop,
     hub_remove_camera,
+    hub_remove_marker,
+    hub_render_marker,
+    hub_transcribe_marker,
+    hub_usb_remove,
+    hub_usb_start,
+    hub_usb_stop,
+    list_v4l2_devices_data,
 )
+from trilby.hub.usb_capture import list_audio_sources_data
 from trilby.mic import mic_status
 from trilby.transcribe import run_transcribe
 
@@ -321,6 +334,66 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "trilby_hub_markers",
+        "description": (
+            "Manage live Cue Markers on Trilby Hub recordings: list markers, drop a new marker with "
+            "configurable pre-roll (automatic cross-block fMP4 stitching), render a 9:16 clip from a "
+            "marker, transcribe a marker segment, remove a marker, or clear markers. Always ask user "
+            "confirmation before running 'render' or 'clear'."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "add", "render", "transcribe", "remove", "clear"],
+                    "description": "Marker action to perform.",
+                },
+                "stream": {"type": "string", "description": "Stream name (required for 'add'; optional filter for 'list'/'clear')."},
+                "label": {"type": "string", "default": "", "description": "Optional event note/label for 'add'."},
+                "pre_roll": {"type": "integer", "default": 15, "description": "Seconds before marker to start clip (for 'add')."},
+                "duration": {"type": "integer", "default": 30, "description": "Clip length in seconds (for 'add')."},
+                "marker_id": {"type": "string", "description": "Marker ID (required for 'render', 'transcribe', 'remove')."},
+                "layout": {"type": "string", "enum": ["crop", "blur"], "default": "crop"},
+                "subs": {"type": "boolean", "default": False, "description": "Burn vertical animated .ass subtitles (for 'render')."},
+                "clean_audio": {"type": "boolean", "default": False, "description": "Apply DeepFilterNet audio cleanup (for 'render')."},
+                "lang": {"type": "string", "default": "es", "description": "ISO language code (for 'transcribe')."},
+                "model": {"type": "string", "default": "small", "description": "Whisper model (for 'transcribe')."},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trilby_hub_usb",
+        "description": (
+            "Manage direct Linux V4L2 USB webcam & HDMI-to-USB capture feeds pushed into Trilby Hub "
+            "(VA-API/NVENC/CPU + optional PipeWire audio): list detected devices & configured feeds, "
+            "add a feed, start, stop, or remove it. Always ask user confirmation before starting capture."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "add", "start", "stop", "remove"],
+                    "description": "USB capture action to perform.",
+                },
+                "name": {"type": "string", "description": "Stream name (required for add/start/stop/remove)."},
+                "device": {"type": "string", "description": "V4L2 device path e.g. '/dev/video0' (required for 'add')."},
+                "size": {"type": "string", "default": "1920x1080", "description": "Capture resolution WxH (for 'add')."},
+                "fps": {"type": "integer", "default": 30, "description": "Frames per second 5-120 (for 'add')."},
+                "input_format": {"type": "string", "enum": ["mjpeg", "yuyv422", "yuyv", "nv12", "h264"], "default": "mjpeg"},
+                "encoder": {"type": "string", "enum": ["auto", "vaapi", "nvenc", "cpu"], "default": "auto"},
+                "bitrate": {"type": "string", "default": "6000k", "description": "Target video bitrate e.g. '6000k' (for 'add')."},
+                "audio": {"type": "string", "default": "none", "description": "PipeWire audio source ('none', 'default', or source name)."},
+                "start_now": {"type": "boolean", "default": False, "description": "Start capturing immediately after 'add'."},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -353,6 +426,14 @@ def _capture_call(fn, *args: Any, **kwargs: Any) -> tuple[int, str]:
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         rc = fn(*args, **kwargs)
     return int(rc), buf.getvalue().strip()
+
+
+def _capture_tuple_call(fn, *args: Any, **kwargs: Any) -> tuple[int, Any, str]:
+    """Run a Trilby helper returning `(rc, payload)` while capturing stdout/stderr."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        rc, payload = fn(*args, **kwargs)
+    return int(rc), payload, buf.getvalue().strip()
 
 
 def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -508,6 +589,89 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             atten_lim=_opt_int(arguments, "atten_lim", 85),
             sharpen=_opt_float(arguments, "sharpen"),
         )
+        return {
+            "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
+            "isError": rc != 0,
+        }
+
+    if name == "trilby_hub_markers":
+        action = _req_str(arguments, "action")
+        if action == "list":
+            data = get_markers_data(stream=_opt_str(arguments, "stream"))
+            return {
+                "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
+                "isError": False,
+            }
+        if action == "add":
+            rc, entry, output = _capture_tuple_call(
+                hub_add_marker,
+                stream=_req_str(arguments, "stream"),
+                label=_opt_str(arguments, "label", "") or "",
+                pre_roll=_opt_int(arguments, "pre_roll", 15),
+                duration=_opt_int(arguments, "duration", 30),
+            )
+            text = json.dumps(entry, indent=2, ensure_ascii=False) if (rc == 0 and entry) else (output or f"Failed (exit {rc})")
+            return {"content": [{"type": "text", "text": text}], "isError": rc != 0}
+        if action == "render":
+            rc, out_file, output = _capture_tuple_call(
+                hub_render_marker,
+                marker_id=_req_str(arguments, "marker_id"),
+                layout=_opt_str(arguments, "layout", "crop") or "crop",
+                subs=_opt_bool(arguments, "subs", False),
+                clean_audio=_opt_bool(arguments, "clean_audio", False),
+            )
+            text = json.dumps({"output_file": out_file}, ensure_ascii=False) if (rc == 0 and out_file) else (output or f"Failed (exit {rc})")
+            return {"content": [{"type": "text", "text": text}], "isError": rc != 0}
+        if action == "transcribe":
+            rc, srt_file, output = _capture_tuple_call(
+                hub_transcribe_marker,
+                marker_id=_req_str(arguments, "marker_id"),
+                lang=_opt_str(arguments, "lang", "es") or "es",
+                model=_opt_str(arguments, "model", "small") or "small",
+            )
+            text = json.dumps({"transcript_file": srt_file}, ensure_ascii=False) if (rc == 0 and srt_file) else (output or f"Failed (exit {rc})")
+            return {"content": [{"type": "text", "text": text}], "isError": rc != 0}
+        if action == "remove":
+            rc, output = _capture_call(hub_remove_marker, marker_id=_req_str(arguments, "marker_id"))
+            return {"content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }], "isError": rc != 0}
+        if action == "clear":
+            rc, output = _capture_call(hub_clear_markers, stream=_opt_str(arguments, "stream"))
+            return {"content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }], "isError": rc != 0}
+        return {"content": [{"type": "text", "text": f"Unknown marker action: {action}"}], "isError": True}
+
+    if name == "trilby_hub_usb":
+        action = _req_str(arguments, "action")
+        if action == "list":
+            payload = {
+                "detected": list_v4l2_devices_data(),
+                "audio_sources": list_audio_sources_data(),
+                "sources": get_usb_sources_data(),
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+                "isError": False,
+            }
+        if action == "add":
+            rc, output = _capture_call(
+                hub_add_usb,
+                name=_req_str(arguments, "name"),
+                device=_req_str(arguments, "device"),
+                size=_opt_str(arguments, "size", "1920x1080") or "1920x1080",
+                fps=_opt_int(arguments, "fps", 30),
+                input_format=_opt_str(arguments, "input_format", "mjpeg") or "mjpeg",
+                encoder=_opt_str(arguments, "encoder", "auto") or "auto",
+                bitrate=_opt_str(arguments, "bitrate", "6000k") or "6000k",
+                audio=_opt_str(arguments, "audio", "none") or "none",
+                start_now=_opt_bool(arguments, "start_now", False),
+            )
+        elif action == "start":
+            rc, output = _capture_call(hub_usb_start, name=_req_str(arguments, "name"))
+        elif action == "stop":
+            rc, output = _capture_call(hub_usb_stop, name=_req_str(arguments, "name"))
+        elif action == "remove":
+            rc, output = _capture_call(hub_usb_remove, name=_req_str(arguments, "name"))
+        else:
+            return {"content": [{"type": "text", "text": f"Unknown USB action: {action}"}], "isError": True}
         return {
             "content": [{"type": "text", "text": output or ("OK" if rc == 0 else f"Failed (exit {rc})") }],
             "isError": rc != 0,

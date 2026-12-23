@@ -58,6 +58,18 @@ def default_audio_extension(ffmpeg_bin: str = "ffmpeg") -> str:
     return ".m4a"
 
 
+def resolve_audio_output_path(out_path: Path, ffmpeg_bin: str = "ffmpeg") -> tuple[Path, bool]:
+    """Rewrite `.mp3` output path to `.m4a` when `libmp3lame` is absent (e.g. Fedora `ffmpeg-free`).
+
+    Returns `(effective_path, was_rewritten)`.
+    """
+    if out_path.suffix.lower() == ".mp3":
+        encs = get_ffmpeg_encoders(ffmpeg_bin)
+        if encs and "libmp3lame" not in encs:
+            return out_path.with_suffix(".m4a"), True
+    return out_path, False
+
+
 def select_audio_encode_args(out_path: Path, ffmpeg_bin: str = "ffmpeg") -> list[str]:
     """Return FFmpeg audio codec flags matching `out_path` extension."""
     ext = out_path.suffix.lower()
